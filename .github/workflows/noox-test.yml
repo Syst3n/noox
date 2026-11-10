@@ -1,0 +1,74 @@
+name: NOOX TEST - Validate and deploy
+on:
+  push:
+    branches: [test]
+    paths:
+      - 'noox-docker/**'
+      - '.github/workflows/noox-test.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: noox-test-deploy
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validate TEST
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout TEST
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate JavaScript
+        run: |
+          node --check noox-docker/server.js
+          node - <<'NODE'
+          const fs = require('fs');
+          const vm = require('vm');
+          const html = fs.readFileSync('noox-docker/public/index.html','utf8');
+          const scripts = [...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)].map(m => m[1]);
+          if (!scripts.length) throw new Error('No dashboard script');
+          for (const script of scripts) new vm.Script(script);
+          NODE
+      - name: Verify playback mode API and UI
+        run: |
+          grep -Fq "app.post('/api/playback-mode'" noox-docker/server.js
+          grep -Fq 'id="playbackMode"' noox-docker/public/index.html
+          grep -Fq "'-stream_loop'" noox-docker/server.js
+      - name: Build container
+        run: docker build -t noox-test-ci:local noox-docker
+
+  deploy-test:
+    name: Deploy TEST only
+    needs: validate
+    if: ${{ vars.NOOX_TEST_AUTO_DEPLOY == 'true' && github.ref == 'refs/heads/test' }}
+    runs-on: ubuntu-latest
+    environment: noox-test
+    steps:
+      - name: Configure SSH for TEST deploy
+        env:
+          DEPLOY_KEY: ${{ secrets.NOOX_TEST_SSH_PRIVATE_KEY }}
+          KNOWN_HOSTS: ${{ secrets.NOOX_TEST_SSH_KNOWN_HOSTS }}
+        run: |
+          set -eu
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/noox_test
+          chmod 600 ~/.ssh/noox_test
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+          test -s ~/.ssh/noox_test && test -s ~/.ssh/known_hosts
+      - name: Deploy to isolated TEST environment
+        env:
+          DEPLOY_HOST: ${{ secrets.NOOX_TEST_HOST }}
+          DEPLOY_USER: ${{ secrets.NOOX_TEST_USER }}
+        run: |
+          set -eu
+          test -n "$DEPLOY_HOST" && test -n "$DEPLOY_USER"
+          ssh -i ~/.ssh/noox_test -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes \
+            "$DEPLOY_USER@$DEPLOY_HOST" /usr/local/bin/noox-deploy-test
