@@ -32,6 +32,7 @@ const storedVideos = () => [
   ...library.videos.filter(v => safeId(v.id) && fs.existsSync(path.join(libraryDir, v.id + '.mp4')))
     .map(v => ({ id: v.id, name: v.name, size: fs.statSync(path.join(libraryDir, v.id + '.mp4')).size, legacy: false }))
 ];
+function playbackMode() { return state.playbackMode === 'finish' ? 'finish' : 'loop'; }
 function selectedId() { return state.selectedVideoId || 'legacy'; }
 function selectedPath() {
   const id = selectedId();
@@ -126,7 +127,10 @@ async function startStream() {
   if (meta.hasAudio && meta.audio.codec_name !== 'aac') {
     throw new Error('Áudio incompatível: prepare o MP4 com AAC antes do upload.');
   }
-  const args = [ '-hide_banner', '-loglevel', 'warning', '-progress', 'pipe:3', '-re', '-stream_loop', '-1', '-i', activeVideoPath ];
+  const modeAtStart = playbackMode();
+  const args = [ '-hide_banner', '-loglevel', 'warning', '-progress', 'pipe:3', '-re' ];
+  if (modeAtStart === 'loop') args.push('-stream_loop', '-1');
+  args.push('-i', activeVideoPath);
   if (!meta.hasAudio) args.push('-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=48000');
   args.push('-map', '0:v:0', '-map', meta.hasAudio ? '0:a:0' : '1:a:0',
     '-c:v', 'copy', '-c:a', meta.hasAudio ? 'copy' : 'aac',
@@ -158,7 +162,14 @@ async function startStream() {
   p.on('close', code => {
     if (child === p) child = null;
     log(`FFmpeg encerrado (codigo ${code}).`);
-    if (state.desired && !stopping) scheduleRestart();
+    if (state.desired && !stopping && modeAtStart === 'finish' && code === 0) {
+      state.desired = false;
+      saveJson(statePath, state)
+        .then(() => log('Vídeo finalizado normalmente. Live encerrada conforme configuração.'))
+        .catch(e => { lastError = e.message; log('Falha ao salvar estado após fim do vídeo: ' + e.message); });
+    } else if (state.desired && !stopping) {
+      scheduleRestart();
+    }
   });
 }
 function stopChild() {
@@ -193,7 +204,15 @@ app.get('/api/metrics', (req, res) => {
     stream: active ? streamStats : null
   });
 });
-app.get('/api/status', (req, res) => res.json({ running: !!child && child.exitCode === null, desired: !!state.desired, hasVideo: selectedExists(), hasKey: validKey(secrets.streamKey), startedAt: child ? startedAt : null, uploading, lastError, logs: logLines.slice(-15) }));
+app.get('/api/status', (req, res) => res.json({ playbackMode: playbackMode(), running: !!child && child.exitCode === null, desired: !!state.desired, hasVideo: selectedExists(), hasKey: validKey(secrets.streamKey), startedAt: child ? startedAt : null, uploading, lastError, logs: logLines.slice(-15) }));
+app.post('/api/playback-mode', async (req, res) => {
+  const mode = req.body?.mode;
+  if (mode !== 'loop' && mode !== 'finish') return res.status(400).json({ error: 'Modo inválido. Escolha loop ou finish.' });
+  state.playbackMode = mode;
+  await saveJson(statePath, state);
+  log('Modo de reprodução configurado: ' + (mode === 'loop' ? 'Loop infinito' : 'Finalizar live'));
+  res.json({ ok: true, playbackMode: mode, appliesOnNextStart: !!child });
+});
 app.post('/api/key', async (req, res) => {
   if (state.desired || child) return res.status(409).json({ error: 'Pare a live antes de alterar a chave.' });
   if (!validKey(req.body?.streamKey || '')) return res.status(400).json({ error: 'Chave invalida. Cole a chave de stream Twitch (live_...).' });
@@ -229,7 +248,7 @@ app.post('/api/videos/select', async (req, res) => {
   res.json({ ok: true, selectedVideoId: id });
 });
 app.delete('/api/videos/:id', async (req, res) => {
-  if (state.desired || child || uploading) return res.status(409).json({ error: 'Pare a live antes de excluir vídeos.' });
+  if (uploading) return res.status(409).json({ error: 'Aguarde o término do upload.' });
   const id = req.params.id;
   if (id === selectedId()) return res.status(409).json({ error: 'Selecione outro vídeo antes de excluir o atual.' });
   const target = storedVideos().find(v => v.id === id);
