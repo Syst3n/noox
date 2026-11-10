@@ -1,0 +1,15 @@
+services:
+  noox:
+    build:
+      context: /opt/noox
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file:
+      - /opt/noox/.env
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - /opt/noox/data:/app/data
+    init: true
+    security_opt:
+      - no-new-privileges:true

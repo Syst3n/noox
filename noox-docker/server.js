@@ -1,0 +1,180 @@
+'use strict';
+const express = require('express');
+const multer = require('multer');
+const fs = require('fs');
+const fsp = require('fs/promises');
+const path = require('path');
+const crypto = require('crypto');
+const { spawn } = require('child_process');
+
+const root = __dirname;
+const data = path.join(root, 'data');
+const videoPath = path.join(data, 'video.mp4');
+const statePath = path.join(data, 'state.json');
+const secretsPath = path.join(data, 'secrets.json');
+const port = Number(process.env.PORT || 3000);
+const username = process.env.NOOX_USER || 'admin';
+const password = process.env.NOOX_PASSWORD;
+if (!password || password.length < 16) { console.error('Defina NOOX_PASSWORD com pelo menos 16 caracteres.'); process.exit(1); }
+fs.mkdirSync(data, { recursive: true, mode: 0o700 });
+const readJson = (file, fallback) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; } };
+const state = readJson(statePath, { desired: false });
+const secrets = readJson(secretsPath, { streamKey: '' });
+let child = null;
+let restarter = null;
+let startedAt = 0;
+let lastError = '';
+let stopping = false;
+let uploading = false;
+let logLines = [];
+const log = (text) => {
+  const sanitized = String(text).replaceAll(secrets.streamKey || '\u0000', '[CHAVE_OCULTA]');
+  logLines.push(`${new Date().toISOString()} ${sanitized.slice(0, 500)}`);
+  logLines = logLines.slice(-100);
+  console.log(sanitized.slice(0, 500));
+};
+const saveJson = async (file, obj) => {
+  const tmp = `${file}.tmp`;
+  await fsp.writeFile(tmp, JSON.stringify(obj, null, 2), { mode: 0o600 });
+  await fsp.chmod(tmp, 0o600);
+  await fsp.rename(tmp, file);
+};
+const validKey = (key) => /^live_[A-Za-z0-9_\-]{10,200}$/.test(key);
+const app = express();
+app.disable('x-powered-by');
+app.use((req, res, next) => {
+  const auth = req.get('authorization') || '';
+  let suppliedUser = '', suppliedPass = '';
+  if (auth.startsWith('Basic ')) {
+    try {
+      const raw = Buffer.from(auth.slice(6), 'base64').toString('utf8');
+      const colon = raw.indexOf(':');
+      suppliedUser = raw.slice(0, colon);
+      suppliedPass = colon >= 0 ? raw.slice(colon + 1) : '';
+    } catch {}
+  }
+  const safeEq = (a, b) => {
+    const ah = crypto.createHash('sha256').update(a).digest();
+    const bh = crypto.createHash('sha256').update(b).digest();
+    return crypto.timingSafeEqual(ah, bh);
+  };
+  if (!safeEq(suppliedUser, username) || !safeEq(suppliedPass, password)) {
+    res.set('WWW-Authenticate', 'Basic realm="Noox"');
+    return res.status(401).send('Autenticacao necessaria');
+  }
+  res.set('Cache-Control', 'no-store');
+  next();
+});
+app.use(express.json({ limit: '16kb' }));
+app.use(express.static(path.join(root, 'public')));
+const upload = multer({ dest: data, limits: { fileSize: 8 * 1024 * 1024 * 1024, files: 1 } });
+
+function probe(file) {
+  return new Promise(resolve => {
+    const p = spawn('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,codec_name,width,height,avg_frame_rate,bit_rate', '-of', 'json', file]);
+    let out = '';
+    p.stdout.on('data', d => { out += d; });
+    p.on('error', () => resolve(null));
+    p.on('close', code => {
+      try {
+        const streams = JSON.parse(out).streams || [];
+        resolve(code === 0 && streams.some(s => s.codec_type === 'video') ? { hasAudio: streams.some(s => s.codec_type === 'audio'), video: streams.find(s => s.codec_type === 'video'), audio: streams.find(s => s.codec_type === 'audio') } : null);
+      } catch { resolve(null); }
+    });
+  });
+}
+function scheduleRestart() {
+  if (restarter || !state.desired || stopping) return;
+  restarter = setTimeout(() => { restarter = null; startStream().catch(e => { lastError = e.message; log(e.message); scheduleRestart(); }); }, 10000);
+}
+async function startStream() {
+  if (child || !state.desired || stopping) return;
+  if (!fs.existsSync(videoPath)) throw new Error('Envie um MP4 antes de iniciar.');
+  if (!validKey(secrets.streamKey)) throw new Error('Configure a chave de transmissao da Twitch.');
+  const meta = await probe(videoPath);
+  if (!meta) throw new Error('O MP4 nao possui video valido.');
+  // 1 vCPU: nunca recodificar vídeo na VPS. Validar arquivo preparado previamente.
+  const v = meta.video;
+  const fpsParts = (v.avg_frame_rate || '0/1').split('/').map(Number);
+  const fps = fpsParts[1] ? fpsParts[0] / fpsParts[1] : 0;
+  if (v.codec_name !== 'h264' || v.width > 1920 || v.height > 1080 || fps < 24 || fps > 30.1) {
+    throw new Error('MP4 incompatível com modo 1 vCPU: prepare vídeo H.264 até 1080p e 24–30 FPS antes do upload.');
+  }
+  if (meta.hasAudio && meta.audio.codec_name !== 'aac') {
+    throw new Error('Áudio incompatível: prepare o MP4 com AAC antes do upload.');
+  }
+  const args = [ '-hide_banner', '-loglevel', 'warning', '-re', '-stream_loop', '-1', '-i', videoPath ];
+  if (!meta.hasAudio) args.push('-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=48000');
+  args.push('-map', '0:v:0', '-map', meta.hasAudio ? '0:a:0' : '1:a:0',
+    '-c:v', 'copy', '-c:a', meta.hasAudio ? 'copy' : 'aac',
+    '-f', 'flv', `rtmp://ingest.global-contribute.live-video.net/app/${secrets.streamKey}`);
+  log('Iniciando FFmpeg para Twitch (cópia H.264, sem recodificar vídeo).');
+  const p = spawn('ffmpeg', args, { stdio: ['ignore', 'ignore', 'pipe'] });
+  child = p;
+  startedAt = Date.now();
+  p.stderr.on('data', d => log(d.toString().trim()));
+  p.on('error', e => { lastError = e.message; log(`Erro FFmpeg: ${e.message}`); });
+  p.on('close', code => {
+    if (child === p) child = null;
+    log(`FFmpeg encerrado (codigo ${code}).`);
+    if (state.desired && !stopping) scheduleRestart();
+  });
+}
+function stopChild() {
+  if (restarter) { clearTimeout(restarter); restarter = null; }
+  if (child) child.kill('SIGTERM');
+}
+app.get('/api/status', (req, res) => res.json({ running: !!child && child.exitCode === null, desired: !!state.desired, hasVideo: fs.existsSync(videoPath), hasKey: validKey(secrets.streamKey), startedAt: child ? startedAt : null, uploading, lastError, logs: logLines.slice(-15) }));
+app.post('/api/key', async (req, res) => {
+  if (state.desired || child) return res.status(409).json({ error: 'Pare a live antes de alterar a chave.' });
+  if (!validKey(req.body?.streamKey || '')) return res.status(400).json({ error: 'Chave invalida. Cole a chave de stream Twitch (live_...).' });
+  secrets.streamKey = req.body.streamKey;
+  await saveJson(secretsPath, secrets);
+  res.json({ ok: true });
+});
+app.post('/api/start', async (req, res) => {
+  if (!fs.existsSync(videoPath)) return res.status(400).json({ error: 'Envie um MP4 primeiro.' });
+  if (!validKey(secrets.streamKey)) return res.status(400).json({ error: 'Configure sua chave Twitch.' });
+  state.desired = true;
+  await saveJson(statePath, state);
+  try { await startStream(); res.json({ ok: true }); }
+  catch (e) { lastError = e.message; state.desired = false; await saveJson(statePath, state); res.status(500).json({ error: e.message }); }
+});
+app.post('/api/stop', async (req, res) => {
+  state.desired = false;
+  await saveJson(statePath, state);
+  stopChild();
+  res.json({ ok: true });
+});
+app.post('/api/upload', (req, res) => {
+  if (state.desired || child || uploading) return res.status(409).json({ error: 'Pare a live e aguarde o encerramento antes do upload.' });
+  uploading = true;
+  upload.single('video')(req, res, async err => {
+    try {
+      if (err) throw err;
+      if (!req.file) throw new Error('Selecione um arquivo MP4.');
+      if (path.extname(req.file.originalname).toLowerCase() !== '.mp4') throw new Error('Apenas arquivos .mp4 sao aceitos.');
+      const meta = await probe(req.file.path);
+      if (!meta) throw new Error('O arquivo nao contem uma faixa de video valida.');
+      await fsp.rename(req.file.path, videoPath);
+      log(`MP4 carregado (${Math.round(req.file.size / 1024 / 1024)} MB).`);
+      res.json({ ok: true });
+    } catch (e) {
+      if (req.file?.path) await fsp.rm(req.file.path, { force: true }).catch(() => {});
+      res.status(400).json({ error: e.message });
+    } finally { uploading = false; }
+  });
+});
+app.use((err, req, res, next) => { log(`HTTP: ${err.message}`); res.status(500).json({ error: 'Erro interno.' }); });
+const server = app.listen(port, process.env.NOOX_BIND || '127.0.0.1', () => {
+  log(`Noox escutando somente em 127.0.0.1:${port}.`);
+  if (state.desired) startStream().catch(e => { lastError = e.message; log(e.message); scheduleRestart(); });
+});
+// Twitch limita a duracao de uma sessao: renovar antes das 48 horas.
+setInterval(() => {
+  if (child && state.desired && Date.now() - startedAt > 40 * 60 * 60 * 1000) {
+    log('Renovacao programada da sessao apos 40 horas.');
+    stopChild();
+  }
+}, 60000).unref();
+process.on('SIGTERM', () => { stopping = true; stopChild(); server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 5000).unref(); });
