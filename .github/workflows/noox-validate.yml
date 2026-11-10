@@ -1,0 +1,32 @@
+name: Noox v2 - Validacao
+on:
+  pull_request:
+    paths:
+      - 'noox-docker/**'
+      - '.github/workflows/noox-validate.yml'
+  workflow_dispatch:
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Validar sintaxe do servidor
+        run: node --check noox-docker/server.js
+      - name: Validar sintaxe do JavaScript do painel
+        run: |
+          node - <<'NODE'
+          const fs = require('fs');
+          const vm = require('vm');
+          const html = fs.readFileSync('noox-docker/public/index.html', 'utf8');
+          const scripts = [...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)].map(m => m[1]);
+          if (!scripts.length) throw new Error('Nenhum script encontrado no painel');
+          scripts.forEach((script, index) => new vm.Script(script, { filename: 'index.html#script-' + index }));
+          console.log(scripts.length + ' script(s) com sintaxe válida');
+          NODE
+      - name: Verificar suporte a H.264 60 FPS
+        run: |
+          grep -q 'fps > 60.1' noox-docker/server.js
+          grep -q "'/api/metrics'" noox-docker/server.js
