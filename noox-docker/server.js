@@ -27,6 +27,8 @@ let lastError = '';
 let stopping = false;
 let uploading = false;
 let logLines = [];
+const bootAt = Date.now();
+let streamStats = { bitrateKbps: null, speed: null };
 const log = (text) => {
   const sanitized = String(text).replaceAll(secrets.streamKey || '\u0000', '[CHAVE_OCULTA]');
   logLines.push(`${new Date().toISOString()} ${sanitized.slice(0, 500)}`);
@@ -97,19 +99,37 @@ async function startStream() {
   const v = meta.video;
   const fpsParts = (v.avg_frame_rate || '0/1').split('/').map(Number);
   const fps = fpsParts[1] ? fpsParts[0] / fpsParts[1] : 0;
-  if (v.codec_name !== 'h264' || v.width > 1920 || v.height > 1080 || fps < 24 || fps > 30.1) {
-    throw new Error('MP4 incompatível com modo 1 vCPU: prepare vídeo H.264 até 1080p e 24–30 FPS antes do upload.');
+  if (v.codec_name !== 'h264' || v.width > 1920 || v.height > 1080 || fps < 24 || fps > 60.1) {
+    throw new Error('MP4 incompatível com modo 1 vCPU: prepare vídeo H.264 até 1080p e 24–60 FPS antes do upload.');
   }
   if (meta.hasAudio && meta.audio.codec_name !== 'aac') {
     throw new Error('Áudio incompatível: prepare o MP4 com AAC antes do upload.');
   }
-  const args = [ '-hide_banner', '-loglevel', 'warning', '-re', '-stream_loop', '-1', '-i', videoPath ];
+  const args = [ '-hide_banner', '-loglevel', 'warning', '-progress', 'pipe:3', '-re', '-stream_loop', '-1', '-i', videoPath ];
   if (!meta.hasAudio) args.push('-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=48000');
   args.push('-map', '0:v:0', '-map', meta.hasAudio ? '0:a:0' : '1:a:0',
     '-c:v', 'copy', '-c:a', meta.hasAudio ? 'copy' : 'aac',
     '-f', 'flv', `rtmp://ingest.global-contribute.live-video.net/app/${secrets.streamKey}`);
   log('Iniciando FFmpeg para Twitch (cópia H.264, sem recodificar vídeo).');
-  const p = spawn('ffmpeg', args, { stdio: ['ignore', 'ignore', 'pipe'] });
+  const p = spawn('ffmpeg', args, { stdio: ['ignore', 'ignore', 'pipe', 'pipe'] });
+  streamStats = { bitrateKbps: null, speed: null };
+  let progressBuffer = '';
+  p.stdio[3].setEncoding('utf8');
+  p.stdio[3].on('data', chunk => {
+    progressBuffer += chunk;
+    if (progressBuffer.length > 16384) progressBuffer = progressBuffer.slice(-8192);
+    let end;
+    while ((end = progressBuffer.indexOf('\n')) !== -1) {
+      const line = progressBuffer.slice(0, end).trim();
+      progressBuffer = progressBuffer.slice(end + 1);
+      const eq = line.indexOf('=');
+      if (eq <= 0) continue;
+      const key = line.slice(0, eq);
+      const val = parseFloat(line.slice(eq + 1));
+      if (key === 'bitrate') streamStats.bitrateKbps = Number.isFinite(val) ? val : null;
+      if (key === 'speed') streamStats.speed = Number.isFinite(val) ? val : null;
+    }
+  });
   child = p;
   startedAt = Date.now();
   p.stderr.on('data', d => log(d.toString().trim()));
@@ -124,6 +144,34 @@ function stopChild() {
   if (restarter) { clearTimeout(restarter); restarter = null; }
   if (child) child.kill('SIGTERM');
 }
+const readCgroup = filename => { try { return fs.readFileSync(filename, 'utf8').trim(); } catch { return null; } };
+let previousCpu = null;
+function cpuPercent() {
+  const raw = readCgroup('/sys/fs/cgroup/cpu.stat');
+  const match = raw && raw.match(/(?:^|\n)usage_usec (\d+)/);
+  if (!match) return null;
+  const usage = Number(match[1]);
+  const now = process.hrtime.bigint();
+  const previous = previousCpu;
+  previousCpu = { usage, now };
+  if (!previous) return null;
+  const elapsed = Number(now - previous.now);
+  return elapsed > 0 ? Math.max(0, (usage - previous.usage) * 1000 / elapsed * 100) : null;
+}
+app.get('/api/metrics', (req, res) => {
+  const mem = readCgroup('/sys/fs/cgroup/memory.current');
+  const limit = readCgroup('/sys/fs/cgroup/memory.max');
+  const active = !!child && child.exitCode === null;
+  res.json({
+    cpuPercent: cpuPercent(),
+    memoryUsedBytes: mem !== null && Number.isFinite(Number(mem)) ? Number(mem) : null,
+    memoryLimitBytes: limit && limit !== 'max' && Number.isFinite(Number(limit)) ? Number(limit) : null,
+    serviceUptimeSeconds: Math.floor((Date.now() - bootAt) / 1000),
+    liveSeconds: active ? Math.floor((Date.now() - startedAt) / 1000) : 0,
+    videoBytes: fs.existsSync(videoPath) ? fs.statSync(videoPath).size : null,
+    stream: active ? streamStats : null
+  });
+});
 app.get('/api/status', (req, res) => res.json({ running: !!child && child.exitCode === null, desired: !!state.desired, hasVideo: fs.existsSync(videoPath), hasKey: validKey(secrets.streamKey), startedAt: child ? startedAt : null, uploading, lastError, logs: logLines.slice(-15) }));
 app.post('/api/key', async (req, res) => {
   if (state.desired || child) return res.status(409).json({ error: 'Pare a live antes de alterar a chave.' });
