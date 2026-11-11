@@ -20,13 +20,13 @@
   sandbox com nome aleatório e dados temporários, imagem oficial Node 22 e rede
   desabilitada. Autenticação, persistência, marcador somente leitura e reinício
   passaram. O sandbox e seus dados foram removidos. Não foi build da imagem Noox,
-  nem transação completa do adaptador com rollback.
+  separado do ensaio de transação descrito abaixo.
 - Sintaxe JS/shell e parser YAML passaram. O CI também executa o cenário Docker
   isolado; consulte o resultado da última execução no PR.
 
 Não houve acesso à VPS, leitura de secrets reais, configuração de GitHub variables,
 ativação de sudo, deploy remoto ou exclusão de backups. A integração do adaptador
-com um entry point remoto e os ensaios completos de restauração continuam pendentes.
+com o entry point remoto e os ensaios na instalação privilegiada real continuam pendentes.
 
 ## Código legado e identidade de implantação
 
@@ -43,3 +43,22 @@ não altera permissões e não consulta a VPS. Suíte total: 118 testes em Node 
 
 A publicação do relatório e dos ajustes foi autorizada pelo proprietário.
 Resultados da execução remota de CI devem ser conferidos no PR para o último SHA.
+
+## Transações com Docker real em sandbox
+
+22 cenários de transação passaram em Node 22 com contêineres reais: deploy,
+falhas de stop/rename/create/start/health e journal, HTTP 500 real, rollback falho
+seguido de nova recuperação, SIGKILL em oito janelas, exclusão entre processos,
+recusa de desired/FFmpeg, arquivamento/retencão consultiva e original preservado.
+Estado, modo finish e bytes de mídia sintética permanecem após recuperação.
+Um start HTTP durante o bloqueio foi recusado com 503.
+
+A suíte usa núcleo/adaptador, journal e flock reais. O transporte de teste isola
+nomes e paths e verifica network none antes de traduzir esses campos para a
+política fixa. GHCR/atestação são substituídos por fixtures locais: não se declara
+verificação de assinatura ou digest OCI de registry. Os detalhes e limitações
+estão em [tests/TRANSACTIONS.md](tests/TRANSACTIONS.md).
+
+Os workflows executam agora a suíte padrão de 118 testes, o teste do guard em
+Docker e os 22 cenários de transação. Não houve build da imagem Noox completa,
+instalação de FFmpeg na fixture, streaming, acesso à VPS ou ativação de deploy.

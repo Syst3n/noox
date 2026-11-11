@@ -49,8 +49,10 @@ repositório, sem ativar a variável ou o deploy. BuildKit provenance e artifact
 JSON isolados não autorizam implantação.
 
 Há ensaio real em Docker local, sem rede, para autenticação, persistência,
-marker somente leitura e reinício. Não equivale a um ciclo completo de deploy,
-rollback, retenção ou recuperação de queda de energia na VPS. MAIN não foi acessado.
+marker somente leitura e reinício. A suíte posterior de transação também cobre deploy/rollback, SIGKILL e
+reconciliação em Docker local com transporte de sandbox. Não equivale à validação
+da instalação, assinatura ou recuperação de queda de energia na VPS. Retenção
+permanece consultiva. MAIN não foi acessado.
 
 ## Auditoria dos executores e metadados enviados pelo proprietário
 

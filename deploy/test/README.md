@@ -10,8 +10,8 @@ Nenhum arquivo ou processo na VPS é modificado por esta proposta.
 - `executor.js`: máquina de estados com validação estrita de SHA/digest, identidade,
   pré-verificação de inatividade antes do pull, drain coordenado, preservação do
   contêiner anterior, health check, rollback e reconciliação por ID/transação.
-- `tests/`: falhas e interrupções simuladas sem Docker/SSH, mais HTTP real local
-  com dados temporários, autenticação, persistência e bloqueio após reinício.
+- `tests/`: suíte padrão sem Docker/SSH, HTTP real local e ensaios de transação
+  com Docker local sem rede; cenários e limites em [tests/TRANSACTIONS.md](tests/TRANSACTIONS.md).
 - `noox-docker/deploy-guard.js` (a partir da raiz do repositório). MAIN só habilitaria o bloqueio se configurado
   explicitamente; esta proposta não altera a configuração de MAIN.
 - `ssh-command.sh`: placeholder que nega toda execução, sem interpretar
@@ -54,8 +54,8 @@ A aplicação legada não confirma este protocolo: ela deve ser recusada, não p
 
 O núcleo recebe um adaptador explícito, nunca parâmetros de shell. Os módulos `runtime.js`, `docker.js`, `journal.js`, `flock.js` e
 `provenance.js` implementam esse contrato e estão versionados, mas ainda precisam
-de revisão com a exportação segura da VPS e ensaios completos de deploy/rollback
-no Docker antes de serem conectados a um entry point remoto.
+de revisão com a exportação segura da VPS e ensaios do entry point real antes de serem conectados ao acesso remoto. A
+suíte Docker já exercita a transação no sandbox, com as diferenças documentadas.
 
 - `lock(fn)`: flock exclusivo no caminho root fixo, cobrindo recovery e deploy.
 - `save/load/clear`: journal root-only, sem symlinks, tamanho limitado e esquema
@@ -142,7 +142,11 @@ precisa ser comprovada. O gh disponível neste ambiente é antigo e não impleme
 O teste opcional `node deploy/test/tests/docker-isolated.js` roda numa cópia
 temporária com nome exclusivo, sem rede e sem credenciais reais; valida HTTP,
 persistência, marker read-only e reinício. Ele remove somente seu sandbox gerado.
-Não comprova ainda uma transação completa com o adaptador privilegiado.
+A suíte adicional `node deploy/test/tests/transaction-docker.js` exercita deploy,
+rollback e SIGKILL com o núcleo/adaptador em contêineres reais, nomes e volumes
+descartáveis e rede none. O transporte traduz apenas o ambiente de teste;
+GHCR/assinatura e a instalação privilegiada real ainda precisam ser validados.
+Veja [tests/TRANSACTIONS.md](tests/TRANSACTIONS.md) para os limites exatos.
 
 ## Bootstrap único mínimo, após concluir os ensaios
 

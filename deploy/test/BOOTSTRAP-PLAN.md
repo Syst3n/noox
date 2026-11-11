@@ -26,10 +26,10 @@ continuam bloqueados.
 
 ## Sequência de implantação inicial a completar e aprovar
 
-1. Completar o teste isolado da transação com Docker real: deploy, falhas de
-   stop/rename/create/start/health, rollback, SIGKILL por fase e reconciliação.
-   Já há testes do núcleo com mocks, journal/flock reais e guard em Docker real;
-   não são equivalentes ao ensaio completo. Validar atestação real com gh compatível.
+1. A suíte de transação já cobre deploy, falhas de stop/rename/create/start/health,
+   rollback, SIGKILL por fase e reconciliação em Docker local, com transporte de
+   sandbox. Ainda validar o entry point/paths/conta privilegiados reais no ambiente
+   de instalação e a atestação real com gh compatível antes de ativar acesso.
 2. Criar a conta nova e grupo privado somente depois da revisão do instalador;
    senha bloqueada, acesso SSH dedicado com chave nova e verified host key.
    Não copiar chave privada da VPS. Não adicionar conta ao grupo Docker/sudo.
