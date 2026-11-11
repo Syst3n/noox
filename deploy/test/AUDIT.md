@@ -42,9 +42,9 @@ Núcleo de transação, guard, módulos do adaptador Docker, journal durável, f
 verificador via GitHub CLI estão versionados. CLI e wrapper continuam bloqueados;
 nenhum adaptador foi instalado na VPS. A retenção continua somente consultiva.
 
-Os testes cobrem a política de proveniência com respostas simuladas. A assinatura
-real, o acesso privado de leitura e o uso de uma versão compatível do gh ainda
-não foram validados. O workflow prepara assinatura condicional ao suporte do
+Os testes cobrem a política de CI com respostas simuladas e a assinatura
+Ed25519 com criptografia real e chaves descartáveis. Imagem real com chave
+definitiva e acesso privado de leitura na VPS ainda não foram validados. O workflow prepara assinatura condicional ao suporte do
 repositório, sem ativar a variável ou o deploy. BuildKit provenance e artifact
 JSON isolados não autorizam implantação.
 
@@ -71,6 +71,18 @@ nem concede permissões. O [plano de bootstrap](BOOTSTRAP-PLAN.md) preserva UID/
 e dados da aplicação. Não adotar o contêiner legado adicionando labels.
 
 Essas são consultas fornecidas pelo proprietário, não inspeção direta do Codex.
-ACLs, symlinks, acesso SSH efetivo, atestação real e restauração completa continuam
+ACLs, symlinks, acesso SSH efetivo, recibo real da imagem e restauração na VPS continuam
 pendentes. Código/testes/relatório têm publicação autorizada no PR privado;
 scripts integrais e segredos não foram incluídos. Nenhuma alteração na VPS.
+
+## Capacidade de assinatura e preparação
+
+Probe no Actions (run 42952586588) recusou atestação com a mensagem de recurso
+indisponível para repositórios privados pessoais. O relatório marca assinatura
+não verificada; job verde de diagnóstico não equivale a prova de proveniência.
+O repositório permanece privado. A alternativa Ed25519 usa chave própria do TEST
+e política root explícita, não fallback automático e não reutilização de SSH.
+
+Há pacote/instalador de preparação com hashes, flock e fsync, sem execução do
+pacote, troca de versão ativa ou alteração de dados/contas. Ainda não foram
+configuradas chave definitiva/CI secret/política root nem instalado código na VPS.

@@ -12,7 +12,7 @@ function command(binary,args) {
     try {resolve(JSON.parse(stdout));} catch {reject(Error('PROVENANCE_RESPONSE_INVALID'));}
   }));
 }
-function policy(req,receipt,head,run,verified) {
+function validateRun(req,receipt,head,run) {
   request(req.sha,req.digest);
   if (!receipt || !/^[1-9][0-9]{0,19}$/.test(receipt.runId) || !/^[1-9][0-9]{0,9}$/.test(receipt.runAttempt))
     throw Error('INVALID_CI_RECEIPT');
@@ -21,6 +21,9 @@ function policy(req,receipt,head,run,verified) {
      String(run.id)!==receipt.runId || String(run.run_attempt)!==receipt.runAttempt ||
      !['push','workflow_dispatch'].includes(run.event) || run.status!=='completed' || run.conclusion!=='success')
     throw Error('CI_RUN_NOT_APPROVED');
+}
+function policy(req,receipt,head,run,verified) {
+  validateRun(req,receipt,head,run);
   const invocation=`https://github.com/${REPO}/actions/runs/${receipt.runId}/attempts/${receipt.runAttempt}`;
   if(!Array.isArray(verified) || !verified.some(v=>{
     const s=v.verificationResult?.statement;
@@ -47,4 +50,4 @@ function verifier(receipt,runCommand=command) {
     policy(req,receipt,head,run,verified);
   };
 }
-module.exports={verifier,policy,command};
+module.exports={verifier,policy,command,validateRun};

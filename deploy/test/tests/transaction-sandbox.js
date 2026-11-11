@@ -7,7 +7,7 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
 const {execFileSync}=require('node:child_process');
 const assert=require('node:assert/strict');
 const {docker}=require('../docker'),{journal}=require('../journal'),{exclusive}=require('../flock');
-const {request}=require('../executor');
+const {request}=require('../executor'),{signedVerifier}=require('../signed-image');
 const env={...process.env};
 for(const k of ['DOCKER_HOST','DOCKER_CONTEXT','DOCKER_TLS','DOCKER_TLS_VERIFY','DOCKER_CERT_PATH'])delete env[k];
 function cli(args) {
@@ -69,8 +69,13 @@ function adapter(cfg) {
  const io=docker(run),disk=journal(path.join(cfg.dir,'state'),process.getuid());
  return {...io,...disk,lock:exclusive(path.join(cfg.dir,'state'),process.getuid()),
   randomId:()=>crypto.randomBytes(16).toString('hex'),
-  // No remote registry or signature is claimed by this integration suite.
-  verifyProvenance:async req=>assert.deepEqual(req,request('b'.repeat(40),cfg.newImage)),
+  // Real Ed25519 verification; GitHub run metadata is an explicit fixture.
+  verifyProvenance:signedVerifier(cfg.receipt,cfg.envelope,cfg.publicPem,cfg.fingerprint,async(_,args)=>{
+   if(args[1]==='repos/Syst3n/noox/branches/test')return {commit:{sha:'b'.repeat(40)}};
+   assert.equal(args[1],'repos/Syst3n/noox/actions/runs/123');
+   return {id:123,run_attempt:1,head_sha:'b'.repeat(40),head_branch:'test',repository:{full_name:'Syst3n/noox'},
+    head_repository:{full_name:'Syst3n/noox'},path:'.github/workflows/noox-test.yml',event:'push',status:'completed',conclusion:'success'};
+  }),
   pull:async image=>{assert.equal(image,refs.get(cfg.newImage));cli(['image','inspect',cfg.newImage]);},
   verifyImage:async req=>{
    const image=JSON.parse(cli(['image','inspect',cfg.newImage]))[0];

@@ -5,6 +5,7 @@ const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),cryp
 const {fork}=require('node:child_process'),{once}=require('node:events');
 const {cli,raw,adapter,cleanup,label}=require('./transaction-sandbox');
 const {request,healthy,retention}=require('../executor');
+const {signImage,publicIdentity}=require('../signed-image');
 const source=path.resolve(__dirname,'../../../noox-docker');
 const root=fs.mkdtempSync(path.join(os.tmpdir(),'noox-transactions-'));
 const suite=crypto.randomBytes(8).toString('hex'),tags=[];
@@ -75,6 +76,15 @@ async function restored(cfg,io,expected=cfg.previous) {
     '--label','org.opencontainers.image.revision='+sha,'--tag',tag,context]);
    images[key]=JSON.parse(cli(['image','inspect',tag]))[0].Id;
   }
+  const key=crypto.generateKeyPairSync('ed25519');
+  images.publicPem=key.publicKey.export({format:'pem',type:'spki'});
+  images.fingerprint=publicIdentity(images.publicPem).fingerprint;images.receipt={runId:'123',runAttempt:'1'};
+  images.envelope=signImage(request('b'.repeat(40),images.newImage),images.receipt,key.privateKey.export({format:'pem',type:'pkcs8'}));
+  await test('real Docker: altered signature refuses deployment before stop',()=>sandbox(images,async(cfg,io)=>{
+   const r=await worker(cfg,{envelope:{...cfg.envelope,signature:'x'.repeat(86)}});
+   assert.equal(r.code,'IMAGE_SIGNATURE_REJECTED');assert.equal(io.load(),null);
+   await restored(cfg,io);
+  }));
   await test('real Docker: successful deploy preserves data and immediate rollback',()=>sandbox(images,async(cfg,io)=>{
    const r=await worker(cfg);assert.equal(r.ok,true,r.code);
    const active=await io.find('noox-v2-preview');assert.notEqual(active.id,cfg.previous);

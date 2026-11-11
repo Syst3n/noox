@@ -3,7 +3,7 @@
 // The shipped CLI/SSH wrapper never imports or invokes this module.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {journal}=require('./journal'),{exclusive}=require('./flock');
-const {docker}=require('./docker'),{verifier}=require('./provenance');
+const {docker}=require('./docker'),{trustVerifier}=require('./signature-trust');
 const {checkDeploymentAccount}=require('./account-policy');
 const BASE='/opt/noox-test-deploy',CONTROL=BASE+'/control',STATE=BASE+'/state';
 function trusted(file,uid=0,directory=false) {
@@ -26,7 +26,7 @@ function validateEnvironment(text) {
    (result.PORT&&result.PORT!=='3000')||
    (result.NODE_ENV&&result.NODE_ENV!=='production'))throw Error('INVALID_TEST_ENV');
 }
-function runtime(receipt) {
+function runtime(receipt,signedEnvelope) {
  if(process.getuid()!==0)throw Error('ROOT_RUNTIME_REQUIRED');
  checkDeploymentAccount(); // deployment identity must not own application data or Docker socket
  for(const dir of ['/opt',BASE,CONTROL,STATE])trusted(dir,0,true);
@@ -36,7 +36,7 @@ function runtime(receipt) {
  trusted('/opt/noox-v2-test',0,true);trusted('/opt/noox-v2-test/data',1000,true);
  const disk=journal(STATE),lock=exclusive(STATE),io=docker();
  let assertHeld;
- const adapter={...io,...disk,verifyProvenance:verifier(receipt),
+ const adapter={...io,...disk,verifyProvenance:trustVerifier(receipt,signedEnvelope),
   randomId:()=>crypto.randomBytes(16).toString('hex'),
   lock:fn=>lock(async check=>{assertHeld=check;try{return await fn()}finally{assertHeld=undefined}}),
   drain(enabled) {

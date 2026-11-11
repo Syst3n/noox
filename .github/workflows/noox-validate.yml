@@ -43,3 +43,29 @@ jobs:
           grep -q 'fps > 60.1' noox-docker/server.js
           grep -q "'/api/metrics'" noox-docker/server.js
 
+
+  preparation-bundle:
+    name: Package reviewed preparation source (no activation)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build exact source-commit package
+        env:
+          COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$COMMIT_SHA"
+          node --check deploy/test/install-preparation.js
+          node deploy/test/package-release.js noox-runtime-preparation "$COMMIT_SHA"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: noox-runtime-preparation-${{ github.event.pull_request.head.sha || github.sha }}
+          path: noox-runtime-preparation/
+          if-no-files-found: error

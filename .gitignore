@@ -147,3 +147,7 @@ vite.config.ts.timestamp-*
 
 # Turbo Repo
 .turbo
+
+
+# Dedicated TEST signing key (never version private material)
+signing-private.pem

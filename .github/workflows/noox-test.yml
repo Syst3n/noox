@@ -78,7 +78,7 @@ jobs:
             org.opencontainers.image.source=https://github.com/Syst3n/noox
           provenance: mode=max
       - name: Sign TEST image provenance when repository support is configured
-        if: vars.NOOX_TEST_ATTESTATIONS_ENABLED == 'true'
+        if: vars.NOOX_TEST_SIGNATURE_METHOD == 'github-attestation' && vars.NOOX_TEST_ATTESTATIONS_ENABLED == 'true'
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
           subject-name: ghcr.io/syst3n/noox-test
@@ -100,10 +100,18 @@ jobs:
             runAttempt: process.env.RUN_ATTEMPT, remoteDeployment: 'disabled' };
           fs.writeFileSync('noox-test-image.json', JSON.stringify(record, null, 2));
           NODE
+      - name: Sign image record with dedicated TEST key when explicitly configured
+        if: vars.NOOX_TEST_SIGNATURE_METHOD == 'ed25519'
+        env:
+          NOOX_SIGNING_PRIVATE_KEY: ${{ secrets.NOOX_TEST_SIGNING_PRIVATE_KEY }}
+          NOOX_SIGNING_PUBLIC_FINGERPRINT: ${{ vars.NOOX_TEST_SIGNING_PUBLIC_FINGERPRINT }}
+        run: node deploy/test/sign-image-record.js
       - uses: actions/upload-artifact@v4
         with:
           name: noox-test-image-${{ github.sha }}-${{ github.run_attempt }}
-          path: noox-test-image.json
+          path: |
+            noox-test-image.json
+            noox-test-image.signature.json
           if-no-files-found: error
 
   deploy-test:

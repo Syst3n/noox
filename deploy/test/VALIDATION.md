@@ -1,64 +1,45 @@
 # Validação desta entrega
 
-- 118 testes passaram localmente com Node 22.23.4.
-- HTTP real isolado: 401/200, persistência do modo finish, bloqueio de mutações
-  pelo marcador e reinício com bloqueio preservado.
-- Arquivos reais: journal com escrita/fsync/rename, permissões privadas e recusa
-  de symlink, hardlink, arquivo excessivo ou inválido. O journal permaneceu legível
-  depois de SIGKILL de um processo escritor. Isso não simula queda de energia.
-- flock real: segunda execução recusada e lock liberado após SIGKILL do controlador.
-- Docker adaptador: comandos e inspect com respostas simuladas; recusa de MAIN,
-  backup original, mounts/portas indevidos, root, privilégios e limites ausentes.
-  Verificação de imagem exige digest imutável, Linux amd64 e revisão exata.
-- Proveniência: política e argv do gh testados com respostas simuladas; rejeita
-  commit/ref/run/attempt/fork/workflow/subject/invocationId divergentes. Não foi
-  executada verificação criptográfica real. O gh local não oferece attestation.
-- Transação: falhas em pull, image, stop, rename, create, start e journal;
-  recuperação das fases preparadas, rollback e falha do rollback; retenção apenas
-  consultiva. CLI e wrapper permanecem incapazes de ativar operação remota.
-- Docker REAL local (daemon gerenciado, não VPS): teste separado criou apenas
-  sandbox com nome aleatório e dados temporários, imagem oficial Node 22 e rede
-  desabilitada. Autenticação, persistência, marcador somente leitura e reinício
-  passaram. O sandbox e seus dados foram removidos. Não foi build da imagem Noox,
-  separado do ensaio de transação descrito abaixo.
-- Sintaxe JS/shell e parser YAML passaram. O CI também executa o cenário Docker
-  isolado; consulte o resultado da última execução no PR.
+- 154 testes da suíte padrão passaram localmente em Node 22.23.4.
+- 23 cenários de transação Docker passaram em Node 22, além do ensaio separado
+  de HTTP/guard em contêiner descartável. Nenhum ensaio executa na VPS.
+- HTTP local real: 401/200, persistência do modo finish, bloqueio de mutações e
+  reinício com marker preservado; durante deploy um start real recebe 503.
+- Journal em disco/fsync, permissões, recusa de symlink/hardlink/corrupção;
+  arquivo preservado após SIGKILL de escritor. flock real exclui concorrência e
+  libera lock quando o controlador morre. Não equivale a queda de energia.
+- A transação exercita create/start/stop/rename/health reais, HTTP 500 real,
+  falhas injetadas, rollback falho seguido de nova recuperação e SIGKILL em oito
+  janelas. Confere IDs, modo, sentinel de estado e bytes de mídia sintética.
+- Cinco deploys sucessivos preservam original, rollback e históricos; retenção
+  continua consultiva, sem exclusão. Cenários/limites em tests/TRANSACTIONS.md.
+- Assinatura Ed25519 real antes da transação, com chave descartável: alteração
+  é recusada antes de stop. GitHub HEAD/run e GHCR ainda são fixtures no sandbox;
+  imagens são locais e a referência usa ID sintético, não digest OCI de registry.
+- Probe nativo real no Actions recusou atestação para repositório privado pessoal
+  (run 42952586588). Diagnóstico verde registra signatureVerified=false e não é
+  prova de assinatura. O repositório não mudou de visibilidade.
+- Testes de assinatura cobrem bytes canônicos, propósito, commit/digest/attempt,
+  pin/chave incorretos, contexto de CI, permissões e ausência de assinatura sem
+  fallback. CLI de CI é exercitado com PEM descartável via env, sem logging.
+- Preparação em filesystem temporário: manifesto/hashes reais, plan sem escrita,
+  repetição, concorrência, permissões, corrupção, symlink/hardlink/traversal e
+  arquivos extras. JS do pacote não é executado. Base/owner só são injetados na
+  biblioteca de testes; CLI mantém paths fixos e exige root para apply.
+- Sintaxe JS/shell e parser YAML passaram. CI publica pacote inativo do SHA exato
+  do source head (não do merge sintético), e executa as suítes acima.
 
-Não houve acesso à VPS, leitura de secrets reais, configuração de GitHub variables,
-ativação de sudo, deploy remoto ou exclusão de backups. A integração do adaptador
-com o entry point remoto e os ensaios na instalação privilegiada real continuam pendentes.
+## Evidência recebida do proprietário
 
-## Código legado e identidade de implantação
+Os três scripts legados foram analisados sem executar suas linhas; bash -n/sh -n
+passaram. O relatório está em legacy/REVIEW.md; scripts integrais permanecem
+apenas locais. Mount, sudo, permissões e UID/GID foram fornecidos por consultas
+limitadas executadas pelo proprietário. Codex não conectou à VPS.
 
-O v2 e o root normalizados passaram em bash -n, e a transcrição do wrapper em
-sh -n. Nenhum script foi executado. O relatório está em legacy/; scripts integrais
-continuam apenas no ambiente local. O proprietário forneceu metadados limitados
-de mount, sudo, permissões e UID/GID; não houve conexão à VPS pelo Codex.
+## Ainda não validado/configurado
 
-Três regressões recusam rollback/históricos legados e o caminho de dados diferente
-sem stop ou rename. Vinte testes validam conta dedicada/grupo privado e recusam
-UID/GID 1000, root, grupos suplementares, GID do socket Docker, conta ausente e
-metadados inválidos. A política usa respostas de id simuladas; não cria contas,
-não altera permissões e não consulta a VPS. Suíte total: 118 testes em Node 22.
-
-A publicação do relatório e dos ajustes foi autorizada pelo proprietário.
-Resultados da execução remota de CI devem ser conferidos no PR para o último SHA.
-
-## Transações com Docker real em sandbox
-
-22 cenários de transação passaram em Node 22 com contêineres reais: deploy,
-falhas de stop/rename/create/start/health e journal, HTTP 500 real, rollback falho
-seguido de nova recuperação, SIGKILL em oito janelas, exclusão entre processos,
-recusa de desired/FFmpeg, arquivamento/retencão consultiva e original preservado.
-Estado, modo finish e bytes de mídia sintética permanecem após recuperação.
-Um start HTTP durante o bloqueio foi recusado com 503.
-
-A suíte usa núcleo/adaptador, journal e flock reais. O transporte de teste isola
-nomes e paths e verifica network none antes de traduzir esses campos para a
-política fixa. GHCR/atestação são substituídos por fixtures locais: não se declara
-verificação de assinatura ou digest OCI de registry. Os detalhes e limitações
-estão em [tests/TRANSACTIONS.md](tests/TRANSACTIONS.md).
-
-Os workflows executam agora a suíte padrão de 118 testes, o teste do guard em
-Docker e os 22 cenários de transação. Não houve build da imagem Noox completa,
-instalação de FFmpeg na fixture, streaming, acesso à VPS ou ativação de deploy.
+Não há chave definitiva do projeto, secret de assinatura, confiança pública na
+VPS, recibo de imagem TEST real validado, apply root na VPS ou transporte remoto
+ativado. Também não houve build completo Noox/FFmpeg nesse sandbox nem streaming.
+Nenhuma conta, UID/GID, dado, SSH, sudo ou contêiner da VPS foi alterado.
+CLI/wrapper/job remoto permanecem bloqueados; não se declara automação completa.

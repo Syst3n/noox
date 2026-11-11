@@ -63,7 +63,8 @@ suíte Docker já exercita a transação no sandbox, com as diferenças document
   digest, ID da transação e IDs exatos dos contêineres; nunca senhas.
 - `verifyProvenance(req)`: confirmar HEAD atual de `test` e execução aprovada do
   workflow correto, sucesso, repositório/ref/commit e digest idênticos. Verificar
-  atestação assinada com identidade do workflow e cadeia confiável. Um JSON de
+  atestação com identidade do workflow/cadeia confiável, ou recibo Ed25519 com
+  chave fixada por root e vínculo ao CI confirmado pela API, conforme SIGNING.md. Um JSON de
   artifact, label OCI ou tag SHA não é prova suficiente. Falha deve abortar.
 - `pull/verifyImage`: exclusivamente `ghcr.io/syst3n/noox-test@sha256:...`, digest
   e plataforma local correspondentes; conferir revisão OCI. Sem fallback para tag.
@@ -110,7 +111,8 @@ PRs executam testes e sintaxe. Build/push só roda em `refs/heads/test`; a image
 recebe labels OCI e provenance BuildKit. O CI registra digest, SHA, run ID e
 attempt no artifact `noox-test-image-<sha>-<attempt>`. O job `deploy-test` tem
 `if: ${{ false }}` e não contém SSH. Não configura nem consome secrets remotos.
-A assinatura usa `actions/attest-build-provenance` fixada em commit, somente se
+A opção nativa usa `actions/attest-build-provenance` fixada em commit, somente
+com `NOOX_TEST_SIGNATURE_METHOD=github-attestation` e
 `NOOX_TEST_ATTESTATIONS_ENABLED=true` nas variáveis do repositório. A variável não
 habilita deploy e não foi configurada por este trabalho. Repositórios privados
 precisam de suporte ao recurso no plano GitHub; sem isso, a assinatura fica
@@ -129,6 +131,7 @@ root-owned e sem escrita por grupo/outros. `state` mantém o journal e o lockfil
 Não remover o lockfile entre execuções. O marker usa 0644 e o mount é somente
 leitura. Binaries Docker/gh/flock também precisam ser root-owned e auditados.
 O adaptador usa `/usr/bin/docker` e `/usr/bin/gh`; confirme esses caminhos na VPS.
+No método Ed25519 o gh só precisa consultar API; não depende do subcomando attestation.
 
 `provenance.js` delega a validação criptográfica ao `gh attestation verify` com
 identidade exata do workflow/ref, issuer GitHub, source/signature SHA, digest e
@@ -203,3 +206,18 @@ sem grupos suplementares e sem GID do socket Docker. O runtime faz essa leitura
 antes de montar o adaptador; conta ausente ou configuração inadequada aborta.
 Não há useradd/usermod/chown nem alteração SSH/sudo em qualquer módulo. Não usar
 a conta atual como transporte novo e não mudar os IDs dos dados.
+
+## Preparação e assinatura após o ensaio Docker
+
+O diagnóstico real do GitHub confirmou que atestações nativas não estão disponíveis
+para este repositório privado pessoal. Não houve alteração de visibilidade.
+[SIGNING.md](SIGNING.md) documenta a alternativa Ed25519 implementada, com chave
+privada dedicada em Actions Secret e pública fixada em política root-owned.
+Assinatura inválida ou ausente nunca provoca fallback. Sem configuração de confiança,
+permanece o método nativo original, que recusa a implantação neste cenário.
+
+[PREPARATION.md](PREPARATION.md) descreve o pacote de runtime com manifesto e o
+instalador que só grava versão inativa; ambos têm testes de filesystem reais.
+Nenhuma chave definitiva, secret, conta, configuração SSH/sudo ou versão ativa foi
+instalada. Os entry points e o job remoto continuam bloqueados. O recebimento do
+recibo assinado pelo futuro gateway também exige revisão antes de ativação.

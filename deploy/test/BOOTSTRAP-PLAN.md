@@ -29,7 +29,8 @@ continuam bloqueados.
 1. A suíte de transação já cobre deploy, falhas de stop/rename/create/start/health,
    rollback, SIGKILL por fase e reconciliação em Docker local, com transporte de
    sandbox. Ainda validar o entry point/paths/conta privilegiados reais no ambiente
-   de instalação e a atestação real com gh compatível antes de ativar acesso.
+   de instalação e o recibo da imagem real assinado pela chave definitiva antes de
+   ativar acesso. O método Ed25519 só requer gh api, não gh attestation.
 2. Criar a conta nova e grupo privado somente depois da revisão do instalador;
    senha bloqueada, acesso SSH dedicado com chave nova e verified host key.
    Não copiar chave privada da VPS. Não adicionar conta ao grupo Docker/sudo.
@@ -63,3 +64,12 @@ continuam bloqueados.
   não autoriza instalar o bootstrap ou habilitar deploy.
 - Não são necessários mais comandos na VPS para desenvolver os testes e o
   instalador de preparação. A execução futura do bootstrap terá aprovação própria.
+
+## Ferramentas agora preparadas
+
+[PREPARATION.md](PREPARATION.md) descreve o pacote e instalador que apenas grava
+versão inativa. [SIGNING.md](SIGNING.md) registra a recusa real de atestação para
+este repositório privado pessoal e a alternativa Ed25519 com confiança root
+explícita. Nenhuma chave definitiva, conta, política root ou secret foi configurado.
+A configuração de assinatura pelo proprietário é pré-requisito antes de comprovar
+imagem real e ativar qualquer transporte de deploy.
