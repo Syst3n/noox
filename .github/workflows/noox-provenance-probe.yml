@@ -1,0 +1,43 @@
+name: NOOX - Private attestation capability probe
+on:
+  push:
+    branches: [codex/noox-test-safe-deploy-foundation]
+    paths:
+      - '.github/workflows/noox-provenance-probe.yml'
+      - 'deploy/test/provenance-probe.js'
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+jobs:
+  probe:
+    if: github.repository == 'Syst3n/noox' && github.ref == 'refs/heads/codex/noox-test-safe-deploy-foundation'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Create disposable attestation subject
+        run: node -e "require('fs').writeFileSync('noox-provenance-probe.txt','NOOX private capability probe\\n')"
+      - name: Attempt GitHub private attestation
+        id: attest
+        continue-on-error: true
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with:
+          subject-path: noox-provenance-probe.txt
+          show-summary: false
+      - name: Verify signature and report capability
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ATTEST_OUTCOME: ${{ steps.attest.outcome }}
+        run: node deploy/test/provenance-probe.js
+      - name: Publish capability report only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: noox-attestation-capability-${{ github.run_id }}
+          path: noox-attestation-capability.json
+          if-no-files-found: error
