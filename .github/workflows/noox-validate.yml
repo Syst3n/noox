@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'noox-docker/**'
+      - 'deploy/test/**'
+      - '.github/workflows/noox-test.yml'
       - '.github/workflows/noox-validate.yml'
   workflow_dispatch:
 jobs:
@@ -12,7 +14,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
+      - name: Install dependencies for isolated HTTP tests
+        run: npm install --prefix noox-docker --ignore-scripts --package-lock=false --no-audit --no-fund
+      - name: Test deployment and guard
+        run: node --test deploy/test/tests/*.test.js
       - name: Validar sintaxe do servidor
         run: node --check noox-docker/server.js
       - name: Validar sintaxe do JavaScript do painel
@@ -30,3 +36,4 @@ jobs:
         run: |
           grep -q 'fps > 60.1' noox-docker/server.js
           grep -q "'/api/metrics'" noox-docker/server.js
+

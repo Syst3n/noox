@@ -7,6 +7,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 
+const guard = require('./deploy-guard')();
 const root = __dirname;
 const data = path.join(root, 'data');
 const videoPath = path.join(data, 'video.mp4');
@@ -89,6 +90,10 @@ app.use((req, res, next) => {
   next();
 });
 app.use(express.json({ limit: '16kb' }));
+app.use((req, res, next) => {
+  if (req.method !== 'GET' && guard.blocked()) return res.status(503).json({ error: 'Atualização TEST em andamento.' });
+  next();
+});
 app.use(express.static(path.join(root, 'public')));
 const upload = multer({ dest: data, limits: { fileSize: 8 * 1024 * 1024 * 1024, files: 1 } });
 
@@ -107,11 +112,12 @@ function probe(file) {
   });
 }
 function scheduleRestart() {
-  if (restarter || !state.desired || stopping) return;
+  if (guard.blocked() || restarter || !state.desired || stopping) return;
   restarter = setTimeout(() => { restarter = null; startStream().catch(e => { lastError = e.message; log(e.message); scheduleRestart(); }); }, 10000);
 }
 async function startStream() {
-  if (child || !state.desired || stopping) return;
+  if (child || !state.desired || stopping || !guard.begin()) return;
+  try {
   if (!selectedExists()) throw new Error('Selecione um MP4 válido antes de iniciar.');
   const activeVideoPath = selectedPath();
   if (!validKey(secrets.streamKey)) throw new Error('Configure a chave de transmissao da Twitch.');
@@ -127,6 +133,7 @@ async function startStream() {
   if (meta.hasAudio && meta.audio.codec_name !== 'aac') {
     throw new Error('Áudio incompatível: prepare o MP4 com AAC antes do upload.');
   }
+  if (guard.blocked() || !state.desired || stopping) return;
   const modeAtStart = playbackMode();
   const args = [ '-hide_banner', '-loglevel', 'warning', '-progress', 'pipe:3', '-re' ];
   if (modeAtStart === 'loop') args.push('-stream_loop', '-1');
@@ -171,6 +178,7 @@ async function startStream() {
       scheduleRestart();
     }
   });
+  } finally { guard.end(); }
 }
 function stopChild() {
   if (restarter) { clearTimeout(restarter); restarter = null; }
@@ -204,7 +212,7 @@ app.get('/api/metrics', (req, res) => {
     stream: active ? streamStats : null
   });
 });
-app.get('/api/status', (req, res) => res.json({ playbackMode: playbackMode(), running: !!child && child.exitCode === null, desired: !!state.desired, hasVideo: selectedExists(), hasKey: validKey(secrets.streamKey), startedAt: child ? startedAt : null, uploading, lastError, logs: logLines.slice(-15) }));
+app.get('/api/status', (req, res) => res.json({ deployGuardVersion: process.env.NOOX_DEPLOY_MARKER ? 1 : 0, draining: guard.blocked(), drainReady: guard.ready({ desired: state.desired, child, uploading }), playbackMode: playbackMode(), running: !!child && child.exitCode === null, desired: !!state.desired, hasVideo: selectedExists(), hasKey: validKey(secrets.streamKey), startedAt: child ? startedAt : null, uploading, lastError, logs: logLines.slice(-15) }));
 app.post('/api/playback-mode', async (req, res) => {
   const mode = req.body?.mode;
   if (mode !== 'loop' && mode !== 'finish') return res.status(400).json({ error: 'Modo inválido. Escolha loop ou finish.' });
@@ -312,3 +320,4 @@ setInterval(() => {
   }
 }, 60000).unref();
 process.on('SIGTERM', () => { stopping = true; stopChild(); server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 5000).unref(); });
+

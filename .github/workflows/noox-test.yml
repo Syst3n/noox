@@ -4,6 +4,7 @@ on:
     branches: [test]
     paths:
       - 'noox-docker/**'
+      - 'deploy/test/**'
       - '.github/workflows/noox-test.yml'
   workflow_dispatch:
 
@@ -17,6 +18,7 @@ concurrency:
 
 jobs:
   validate-and-publish:
+    if: github.ref == 'refs/heads/test'
     name: Validate and publish TEST image
     runs-on: ubuntu-latest
     steps:
@@ -26,6 +28,10 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Install application dependencies for isolated HTTP tests
+        run: npm install --prefix noox-docker --ignore-scripts --package-lock=false --no-audit --no-fund
+      - name: Test deployment transaction and application guard
+        run: node --test deploy/test/tests/*.test.js
       - name: Validate JavaScript
         run: |
           node --check noox-docker/server.js
@@ -51,6 +57,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Build and publish TEST container
+        id: build
         uses: docker/build-push-action@v6
         with:
           context: ./noox-docker
@@ -58,4 +65,39 @@ jobs:
           tags: |
             ghcr.io/syst3n/noox-test:test
             ghcr.io/syst3n/noox-test:sha-${{ github.sha }}
-          provenance: false
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=https://github.com/Syst3n/noox
+          provenance: mode=max
+      - name: Record immutable TEST image reference
+        env:
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+          COMMIT_SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          node - <<'NODE'
+          const fs = require('node:fs');
+          const { request } = require('./deploy/test/executor');
+          const record = { ...request(process.env.COMMIT_SHA, process.env.IMAGE_DIGEST),
+            repository: 'Syst3n/noox', ref: 'refs/heads/test',
+            workflow: '.github/workflows/noox-test.yml', runId: process.env.RUN_ID,
+            runAttempt: process.env.RUN_ATTEMPT, remoteDeployment: 'disabled' };
+          fs.writeFileSync('noox-test-image.json', JSON.stringify(record, null, 2));
+          NODE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: noox-test-image-${{ github.sha }}-${{ github.run_attempt }}
+          path: noox-test-image.json
+          if-no-files-found: error
+
+  deploy-test:
+    # Intentionally unreachable: no secret, repository variable or dispatch input enables SSH.
+    if: ${{ false }}
+    needs: validate-and-publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - run: echo 'NOOX_TEST_V2_EM_PREPARACAO'; exit 1
+
