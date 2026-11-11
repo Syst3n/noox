@@ -4,6 +4,7 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {journal}=require('./journal'),{exclusive}=require('./flock');
 const {docker}=require('./docker'),{verifier}=require('./provenance');
+const {checkDeploymentAccount}=require('./account-policy');
 const BASE='/opt/noox-test-deploy',CONTROL=BASE+'/control',STATE=BASE+'/state';
 function trusted(file,uid=0,directory=false) {
  const s=fs.lstatSync(file);
@@ -27,6 +28,7 @@ function validateEnvironment(text) {
 }
 function runtime(receipt) {
  if(process.getuid()!==0)throw Error('ROOT_RUNTIME_REQUIRED');
+ checkDeploymentAccount(); // deployment identity must not own application data or Docker socket
  for(const dir of ['/opt',BASE,CONTROL,STATE])trusted(dir,0,true);
  const envfile=BASE+'/test.env',s=trusted(envfile);
  if((s.mode&0o077)||s.size>16384)throw Error('UNSAFE_TEST_ENV');

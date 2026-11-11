@@ -146,9 +146,16 @@ Não comprova ainda uma transação completa com o adaptador privilegiado.
 
 ## Bootstrap único mínimo, após concluir os ensaios
 
-1. Obter exportação **somente do código**, sem env/secrets/inspect integral, de
-   `/usr/local/bin/noox-deploy-test` e `/usr/local/sbin/noox-deploy-test-v2`.
-   Comparar com a proposta. Manter o bloqueio e a regra sudo desabilitada.
+1. Wrapper e v2 já foram recebidos como código/imagem e comparados em
+   [legacy/REVIEW.md](legacy/REVIEW.md). O código de
+   `/usr/local/sbin/noox-deploy-test-root`, alvo real do wrapper, também foi recebido.
+   Ele não está bloqueado como o v2 e usa outro caminho de dados. O proprietário confirmou o mount atual
+   `/opt/noox-v2-test/data -> /app/data`; preservar essa origem e não usar o root
+   antigo como bootstrap. A consulta sudo enviada confirmou nooxdeploy sem autorização; manter esse
+   bloqueio. Conferir permissões dos caminhos e configuração SSH antes de instalar. Não enviar
+   env/secrets/inspect integral. Manter bloqueios e regra sudo como estão.
+   Preservar backups legados `-previous`, `-archive-<12 hex>` e o original por ID;
+   eles não serão adotados ou removidos automaticamente pelo novo executor.
 2. Com autorização para TEST e sem live nele, inspecionar IDs, mounts, portas,
    usuários, limites e backups, confirmar dados separados e restaurabilidade.
    Instalar uma primeira imagem TEST com guard/mount/labels, preservando a anterior.
@@ -171,3 +178,24 @@ Não comprova ainda uma transação completa com o adaptador privilegiado.
 Não há acesso à VPS neste ambiente nem confirmação dos secrets. As etapas acima
 estão documentadas; nenhuma foi executada. Não copiar os placeholders bloqueados
 sobre os scripts existentes. O objetivo de automação completa permanece pendente.
+
+## Diagnóstico de propriedade antes do bootstrap
+
+A consulta enviada pelo proprietário mostra scripts/env protegidos por root e
+TEST com 512 MiB/pids 128. Os dados aparecem pertencendo a nooxdeploy e o
+contêiner usa o nome node sem init. Conferir UID/GID numéricos antes da instalação.
+Não mudar o proprietário dos dados nem remover o contêiner para adequá-lo à
+política nova. Se a identidade Unix da implantação coincidir com a da aplicação,
+planejar separação de contas antes de habilitar SSH/sudo; modo 0700 não isola o
+mesmo UID. A primeira implantação com guard/init continua uma migração explícita.
+A publicação dos resultados e ajustes no PR privado foi autorizada pelo proprietário.
+
+## Separação de conta preparada
+
+A identidade numérica compartilhada foi confirmada. O plano está em
+[BOOTSTRAP-PLAN.md](BOOTSTRAP-PLAN.md). `account-policy.js` prepara a verificação
+da conta dedicada proposta `nooxdeploy-ci`, com grupo privado, sem UID/GID 1000,
+sem grupos suplementares e sem GID do socket Docker. O runtime faz essa leitura
+antes de montar o adaptador; conta ausente ou configuração inadequada aborta.
+Não há useradd/usermod/chown nem alteração SSH/sudo em qualquer módulo. Não usar
+a conta atual como transporte novo e não mudar os IDs dos dados.

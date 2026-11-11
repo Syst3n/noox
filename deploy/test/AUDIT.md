@@ -32,7 +32,7 @@ Base consultada pelo conector GitHub: `test`, HEAD
 ## Informações recebidas, ainda não verificadas
 
 Todos os contêineres, backups, limites e caminhos da VPS descritos na transferência;
-Caddy e autenticação em TEST; estado da live MAIN; script v2 e wrapper existentes;
+Caddy e autenticação em TEST; estado da live MAIN; permissões e cadeia efetiva dos executores;
 chave SSH, sudo desabilitado, secrets do GitHub e autenticação privada no GHCR.
 A ausência de scripts na árvore não prova o conteúdo instalado na VPS.
 
@@ -51,3 +51,24 @@ JSON isolados não autorizam implantação.
 Há ensaio real em Docker local, sem rede, para autenticação, persistência,
 marker somente leitura e reinício. Não equivale a um ciclo completo de deploy,
 rollback, retenção ou recuperação de queda de energia na VPS. MAIN não foi acessado.
+
+## Auditoria dos executores e metadados enviados pelo proprietário
+
+Os três códigos (wrapper, executor root e v2) foram recebidos e comparados em
+[legacy/REVIEW.md](legacy/REVIEW.md), sem execução. O wrapper chama o root antigo,
+que não possui o bloqueio do v2 e usa origem de dados diferente. A consulta sudo
+enviada nega privilégios a nooxdeploy; não reativar esse caminho.
+
+O TEST reportado monta `/opt/noox-v2-test/data`, está running com User=node,
+sem init, memória 512 MiB e pids 128. Scripts e env têm propriedade/permissões
+root adequadas nos metadados enviados. UID/GID 1000 são compartilhados entre
+nooxdeploy no host e node no TEST; nooxdeploy tem apenas o grupo 1000.
+
+O runtime passa a exigir nova identidade de implantação isolada; não cria contas
+nem concede permissões. O [plano de bootstrap](BOOTSTRAP-PLAN.md) preserva UID/GID
+e dados da aplicação. Não adotar o contêiner legado adicionando labels.
+
+Essas são consultas fornecidas pelo proprietário, não inspeção direta do Codex.
+ACLs, symlinks, acesso SSH efetivo, atestação real e restauração completa continuam
+pendentes. Código/testes/relatório têm publicação autorizada no PR privado;
+scripts integrais e segredos não foram incluídos. Nenhuma alteração na VPS.

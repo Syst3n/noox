@@ -1,6 +1,6 @@
 # Validação desta entrega
 
-- 95 testes passaram localmente com Node 22.23.4.
+- 118 testes passaram localmente com Node 22.23.4.
 - HTTP real isolado: 401/200, persistência do modo finish, bloqueio de mutações
   pelo marcador e reinício com bloqueio preservado.
 - Arquivos reais: journal com escrita/fsync/rename, permissões privadas e recusa
@@ -27,3 +27,19 @@
 Não houve acesso à VPS, leitura de secrets reais, configuração de GitHub variables,
 ativação de sudo, deploy remoto ou exclusão de backups. A integração do adaptador
 com um entry point remoto e os ensaios completos de restauração continuam pendentes.
+
+## Código legado e identidade de implantação
+
+O v2 e o root normalizados passaram em bash -n, e a transcrição do wrapper em
+sh -n. Nenhum script foi executado. O relatório está em legacy/; scripts integrais
+continuam apenas no ambiente local. O proprietário forneceu metadados limitados
+de mount, sudo, permissões e UID/GID; não houve conexão à VPS pelo Codex.
+
+Três regressões recusam rollback/históricos legados e o caminho de dados diferente
+sem stop ou rename. Vinte testes validam conta dedicada/grupo privado e recusam
+UID/GID 1000, root, grupos suplementares, GID do socket Docker, conta ausente e
+metadados inválidos. A política usa respostas de id simuladas; não cria contas,
+não altera permissões e não consulta a VPS. Suíte total: 118 testes em Node 22.
+
+A publicação do relatório e dos ajustes foi autorizada pelo proprietário.
+Resultados da execução remota de CI devem ser conferidos no PR para o último SHA.

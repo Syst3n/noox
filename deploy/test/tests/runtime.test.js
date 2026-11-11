@@ -148,3 +148,16 @@ test('Docker health requests emit a fixed script, not credentials in arguments',
  assert(args.at(-1).includes("process.env.NOOX_PASSWORD"));
  assert(!args.at(-1).includes('isolated-test-password'));
 });
+for(const name of ['noox-v2-preview-previous','noox-v2-preview-archive-0123456789ab'])
+ test('legacy backup '+name+' is never adopted by the new adapter',async()=>{
+  const row=raw();row.Name='/'+name;row.State.Running=false;
+  const calls=[];const io=docker(async args=>{calls.push(args);return JSON.stringify([row])});
+  await assert.rejects(io.stop(id));await assert.rejects(io.rename(id,'noox-v2-preview-rollback'));
+  assert(calls.every(args=>args[1]==='inspect'));
+ });
+test('legacy executor data path cannot be adopted as the configured TEST volume',async()=>{
+ const row=raw();row.Mounts[0].Source='/opt/noox-test-deploy/data';
+ const calls=[];const io=docker(async args=>{calls.push(args);return JSON.stringify([row])});
+ await assert.rejects(io.stop(id));await assert.rejects(io.rename(id,'noox-v2-preview-rollback'));
+ assert(calls.every(args=>args[1]==='inspect'));
+});
