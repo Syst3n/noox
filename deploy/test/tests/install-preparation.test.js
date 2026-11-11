@@ -56,3 +56,10 @@ test('concurrent preparation does not replace or corrupt a release',()=>scenario
  for(const r of results)if(r.status==='rejected')assert.match(r.reason.message,/DEPLOY_BUSY/);
  assert.equal(readBundle(path.join(cfg.base,'runtime-releases',commit),commit,owner).buffers.size,FILES.length);
 }));
+
+test('installer CLI does not echo malformed manifest contents',()=>scenario(async cfg=>{
+ fs.writeFileSync(path.join(cfg.bundle,'manifest.json'),'PRIVATE_FIXTURE_MUST_NOT_BE_LOGGED');
+ const r=require('node:child_process').spawnSync(process.execPath,[path.resolve(__dirname,'../install-preparation.js'),'--plan',cfg.bundle,commit],{encoding:'utf8'});
+ assert.equal(r.status,1);assert.equal(r.stderr.trim(),'INVALID_RELEASE_MANIFEST');assert(!r.stderr.includes('PRIVATE_FIXTURE_MUST_NOT_BE_LOGGED'));
+ assert(!fs.existsSync(cfg.base));
+}));

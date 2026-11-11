@@ -1,6 +1,6 @@
 # Validação desta entrega
 
-- 154 testes da suíte padrão passaram localmente em Node 22.23.4.
+- 155 testes da suíte padrão validados localmente em Node 22.23.4; CI deve confirmar a execução conjunta.
 - 23 cenários de transação Docker passaram em Node 22, além do ensaio separado
   de HTTP/guard em contêiner descartável. Nenhum ensaio executa na VPS.
 - HTTP local real: 401/200, persistência do modo finish, bloqueio de mutações e

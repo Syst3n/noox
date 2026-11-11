@@ -48,5 +48,14 @@ if(require.main===module)(async()=>{
  if(args.length!==3||!['--plan','--apply'].includes(args[0]))throw Error('USAGE: install-preparation.js --plan|--apply BUNDLE_DIRECTORY COMMIT_SHA');
  if(Number(process.versions.node.split('.')[0])<22)throw Error('NODE_22_REQUIRED');
  console.log(JSON.stringify(await prepare({bundle:args[1],commit:args[2],apply:args[0]==='--apply'})));
-})().catch(error=>{console.error(error.code==='EACCES'?'PREPARATION_PERMISSION_DENIED':error.message);process.exitCode=1});
+})().catch(error=>{
+ const allowed=new Set(['ROOT_PREPARATION_REQUIRED','NODE_22_REQUIRED','UNSAFE_PREPARATION_DIRECTORY',
+  'UNSAFE_BUNDLE_DIRECTORY','UNSAFE_BUNDLE_FILE','INVALID_RELEASE_COMMIT','INVALID_RELEASE_MANIFEST',
+  'RELEASE_CHECKSUM_MISMATCH','UNEXPECTED_BUNDLE_FILE','RELEASE_ALREADY_EXISTS_DIFFERENT','BUNDLE_TOO_LARGE',
+  'DEPLOY_BUSY','LOCK_FAILED','LOCK_LOST','LOCK_TIMEOUT','LOCK_PROTOCOL',
+  'USAGE: install-preparation.js --plan|--apply BUNDLE_DIRECTORY COMMIT_SHA']);
+ const code=error instanceof SyntaxError?'INVALID_RELEASE_MANIFEST':error.code==='EACCES'?'PREPARATION_PERMISSION_DENIED':
+  allowed.has(error.message)?error.message:'PREPARATION_FAILED';
+ console.error(code);process.exitCode=1;
+});
 module.exports={prepare};
