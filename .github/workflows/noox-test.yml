@@ -11,6 +11,8 @@ on:
 permissions:
   contents: read
   packages: write
+  id-token: write
+  attestations: write
 
 concurrency:
   group: noox-test-build
@@ -32,6 +34,10 @@ jobs:
         run: npm install --prefix noox-docker --ignore-scripts --package-lock=false --no-audit --no-fund
       - name: Test deployment transaction and application guard
         run: node --test deploy/test/tests/*.test.js
+      - name: Test application in isolated Docker without network
+        run: |
+          docker pull node:22-bookworm-slim
+          node deploy/test/tests/docker-isolated.js
       - name: Validate JavaScript
         run: |
           node --check noox-docker/server.js
@@ -69,6 +75,13 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.source=https://github.com/Syst3n/noox
           provenance: mode=max
+      - name: Sign TEST image provenance when repository support is configured
+        if: vars.NOOX_TEST_ATTESTATIONS_ENABLED == 'true'
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with:
+          subject-name: ghcr.io/syst3n/noox-test
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
       - name: Record immutable TEST image reference
         env:
           IMAGE_DIGEST: ${{ steps.build.outputs.digest }}

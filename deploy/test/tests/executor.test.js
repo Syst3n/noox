@@ -88,7 +88,7 @@ test('requires guard acknowledgment after marker appears',async()=>{
   const io=fake();io.statusOverride={drainReady:false};await assert.rejects(deploy(io,sha,digest));
   assert(!io.calls.includes('stop'));assert.equal(io.marker,false);
 });
-for(const phase of ['stop','rename','create','start','save:committed']) test('reconciles interruption after '+phase,async()=>{
+for(const phase of ['save:prepared','stop','rename','save:replaced','create','save:created','start','save:committed']) test('reconciles interruption after '+phase,async()=>{
   const io=fake();crashing(io);io.crash=phase;
   await assert.rejects(deploy(io,sha,digest));assert(io.journal);
   await io.lock(()=>recover(io));

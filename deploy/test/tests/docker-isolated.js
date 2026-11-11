@@ -1,0 +1,46 @@
+'use strict';
+// Explicit opt-in integration test, NOT included in *.test.js. Local managed
+// daemon only. Unique sandbox name, temporary data, no real Twitch credentials.
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const {execFileSync}=require('node:child_process');
+const assert=require('node:assert/strict');
+const crypto=require('node:crypto');
+const dir=fs.mkdtempSync(path.join(os.tmpdir(),'noox-docker-'));
+const name='noox-codex-sandbox-'+crypto.randomBytes(8).toString('hex');
+const source=path.resolve(__dirname,'../../../noox-docker');
+const env={...process.env};for(const k of ['DOCKER_HOST','DOCKER_CONTEXT','DOCKER_TLS','DOCKER_TLS_VERIFY','DOCKER_CERT_PATH'])delete env[k];
+function docker(args){return execFileSync('docker',['--host=unix:///var/run/docker.sock',...args],{env,encoding:'utf8',timeout:30000,stdio:['ignore','pipe','pipe']})}
+let created=false,stage='prepare';
+(async()=>{
+ try{
+  fs.mkdirSync(path.join(dir,'app'));
+  for(const file of ['server.js','deploy-guard.js','public','node_modules'])fs.cpSync(path.join(source,file),path.join(dir,'app',file),{recursive:true});
+  fs.mkdirSync(path.join(dir,'app/data'));
+  fs.mkdirSync(path.join(dir,'data'));fs.mkdirSync(path.join(dir,'control'));
+  fs.writeFileSync(path.join(dir,'data/state.json'),'{"desired":false,"playbackMode":"finish"}',{mode:0o600});
+  const uid=process.getuid(),gid=process.getgid();
+  stage='create';
+  docker(['container','create','--name',name,'--network','none','--user',`${uid}:${gid}`,'--cap-drop','ALL',
+   '--security-opt','no-new-privileges:true','--pids-limit','128','--memory','512m',
+   '--env','NOOX_USER=test','--env','NOOX_PASSWORD=isolated-test-password','--env','NOOX_DEPLOY_MARKER=/run/noox-deploy/draining',
+   '--env','NOOX_BIND=127.0.0.1','--mount',`type=bind,src=${dir}/app,dst=/app,readonly`,
+   '--mount',`type=bind,src=${dir}/data,dst=/app/data`,
+   '--mount',`type=bind,src=${dir}/control,dst=/run/noox-deploy,readonly`,
+   '--workdir','/app','node:22-bookworm-slim','node','server.js']);created=true;stage='start';
+  docker(['container','start',name]);
+  const script=`(async()=>{const r=await fetch('http://127.0.0.1:3000/api/status',{headers:{Authorization:'Basic '+Buffer.from('test:isolated-test-password').toString('base64')}});console.log(JSON.stringify(await r.json()))})().catch(()=>process.exit(1));`;
+  async function status(){for(let n=0;n<20;n++)try{return JSON.parse(docker(['container','exec',name,'node','-e',script]))}catch(e){if(n===19)throw e;await new Promise(r=>setTimeout(r,100))}}
+  stage='first-status';assert.equal((await status()).draining,false);
+  stage='marker';fs.writeFileSync(path.join(dir,'control/draining'),'');
+  assert.equal((await status()).drainReady,true);
+  let refused=false;
+  try{docker(['container','exec',name,'node','-e',"require('fs').unlinkSync('/run/noox-deploy/draining')"])}catch{refused=true}
+  assert(refused,'container must not remove host marker');
+  stage='restart';docker(['container','restart',name]);
+  const s=await status();assert.equal(s.draining,true);assert.equal(s.playbackMode,'finish');
+  console.log('Isolated Docker: HTTP, read-only marker and restart passed (network none)');
+ }finally{
+  if(created)docker(['container','rm','--force',name]);
+  fs.rmSync(dir,{recursive:true,force:true});
+ }
+})().catch(()=>{console.error('ISOLATED_DOCKER_TEST_FAILED at '+stage+' (raw output suppressed)');process.exitCode=1});

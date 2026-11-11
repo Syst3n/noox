@@ -36,15 +36,18 @@ Caddy e autenticação em TEST; estado da live MAIN; script v2 e wrapper existen
 chave SSH, sudo desabilitado, secrets do GitHub e autenticação privada no GHCR.
 A ausência de scripts na árvore não prova o conteúdo instalado na VPS.
 
-## Entrega desta proposta e limites
+## Estado atual da proposta e limites
 
-Núcleo de transação testado com adaptador em memória, bloqueio coordenado no
-servidor, testes HTTP reais locais e publicação de registro de digest no CI.
-O CLI e o wrapper sempre recusam execução. Nenhum adaptador Docker privilegiado
-foi instalado ou disponibilizado. Métodos de verificação de proveniência são
-contratos obrigatórios, simulados nos testes; não são verificação criptográfica
-implementada. A publicação BuildKit de provenance não substitui essa verificação.
+Núcleo de transação, guard, módulos do adaptador Docker, journal durável, flock e
+verificador via GitHub CLI estão versionados. CLI e wrapper continuam bloqueados;
+nenhum adaptador foi instalado na VPS. A retenção continua somente consultiva.
 
-Não se declara deploy, retenção destrutiva, restauração real, fsync, flock, acesso
-SSH ou recuperação após reinício da VPS como comprovados. Esses pontos exigem o
-adaptador real e os ensaios isolados descritos no README antes da ativação.
+Os testes cobrem a política de proveniência com respostas simuladas. A assinatura
+real, o acesso privado de leitura e o uso de uma versão compatível do gh ainda
+não foram validados. O workflow prepara assinatura condicional ao suporte do
+repositório, sem ativar a variável ou o deploy. BuildKit provenance e artifact
+JSON isolados não autorizam implantação.
+
+Há ensaio real em Docker local, sem rede, para autenticação, persistência,
+marker somente leitura e reinício. Não equivale a um ciclo completo de deploy,
+rollback, retenção ou recuperação de queda de energia na VPS. MAIN não foi acessado.

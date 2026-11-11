@@ -1,7 +1,7 @@
 # Implantação exclusiva do TEST — preparação bloqueada
 
-Esta é uma primeira entrega revisável baseada na branch `test`. Não é um executor
-remoto pronto. `node deploy/test/executor.js` e `sh deploy/test/ssh-command.sh`
+Esta é uma implementação em preparação baseada na branch `test`. Ainda não é um executor
+remoto instalado e aprovado. `node deploy/test/executor.js` e `sh deploy/test/ssh-command.sh`
 sempre terminam com código 1. Não há opção ou variável para liberar o deploy.
 Nenhum arquivo ou processo na VPS é modificado por esta proposta.
 
@@ -28,7 +28,8 @@ node --test deploy/test/tests/*.test.js
 node --check noox-docker/server.js
 ```
 
-Os testes não usam credenciais reais, Docker ou Twitch. O processo HTTP roda numa
+A suíte padrão não usa credenciais reais, Docker ou Twitch. O teste separado
+`docker-isolated.js` usa somente o daemon local e desabilita a rede do sandbox. O processo HTTP roda numa
 cópia temporária da aplicação, sem vídeo ou chave. A simulação de interrupção
 preserva o estado do adaptador e impede o catch de completar a recuperação;
 não equivale a SIGKILL de um executor real ou queda de energia.
@@ -51,8 +52,10 @@ A aplicação legada não confirma este protocolo: ela deve ser recusada, não p
 
 ## Contrato obrigatório do adaptador privilegiado pendente
 
-O núcleo recebe um adaptador explícito, nunca parâmetros de shell. A implementação
-real ainda precisa ser criada e revisada a partir da exportação segura da VPS.
+O núcleo recebe um adaptador explícito, nunca parâmetros de shell. Os módulos `runtime.js`, `docker.js`, `journal.js`, `flock.js` e
+`provenance.js` implementam esse contrato e estão versionados, mas ainda precisam
+de revisão com a exportação segura da VPS e ensaios completos de deploy/rollback
+no Docker antes de serem conectados a um entry point remoto.
 
 - `lock(fn)`: flock exclusivo no caminho root fixo, cobrindo recovery e deploy.
 - `save/load/clear`: journal root-only, sem symlinks, tamanho limitado e esquema
@@ -107,9 +110,41 @@ PRs executam testes e sintaxe. Build/push só roda em `refs/heads/test`; a image
 recebe labels OCI e provenance BuildKit. O CI registra digest, SHA, run ID e
 attempt no artifact `noox-test-image-<sha>-<attempt>`. O job `deploy-test` tem
 `if: ${{ false }}` e não contém SSH. Não configura nem consome secrets remotos.
-Proveniência assinada e sua verificação ainda são pendências, não estão prontas.
+A assinatura usa `actions/attest-build-provenance` fixada em commit, somente se
+`NOOX_TEST_ATTESTATIONS_ENABLED=true` nas variáveis do repositório. A variável não
+habilita deploy e não foi configurada por este trabalho. Repositórios privados
+precisam de suporte ao recurso no plano GitHub; sem isso, a assinatura fica
+pendente e o verificador recusa a implantação. O registro JSON não substitui a assinatura.
 
-## Bootstrap único mínimo, somente após completar o adaptador e os ensaios
+## Adaptador implementado, ainda desconectado
+
+`runtime.js` reúne o Docker no socket local fixo, journal com fsync, flock real e
+verificador de atestações. Exige root, diretórios canônicos sem symlinks, dados
+pertencentes ao UID 1000 e env TEST root-only com chaves permitidas. Ele não cria
+diretórios, não instala arquivos, não altera sudo e não é chamado pelo CLI.
+
+A instalação futura deve provisionar `/opt/noox-test-deploy/state` root:root 0700,
+`control` root:root 0755 e `test.env` root:root 0600; os ancestrais precisam ser
+root-owned e sem escrita por grupo/outros. `state` mantém o journal e o lockfile.
+Não remover o lockfile entre execuções. O marker usa 0644 e o mount é somente
+leitura. Binaries Docker/gh/flock também precisam ser root-owned e auditados.
+O adaptador usa `/usr/bin/docker` e `/usr/bin/gh`; confirme esses caminhos na VPS.
+
+`provenance.js` delega a validação criptográfica ao `gh attestation verify` com
+identidade exata do workflow/ref, issuer GitHub, source/signature SHA, digest e
+recusa de self-hosted runners. Depois confere HEAD, sucesso do run, origem sem
+fork, evento permitido, workflow, subject e invocationId/attempt assinados.
+Falhas e ausência do recurso abortam; não há fallback para tags ou artifact JSON.
+A compatibilidade desse contrato com uma atestação real do repositório ainda
+precisa ser comprovada. O gh disponível neste ambiente é antigo e não implementa
+`attestation`; a assinatura/verificação reais não foram executadas.
+
+O teste opcional `node deploy/test/tests/docker-isolated.js` roda numa cópia
+temporária com nome exclusivo, sem rede e sem credenciais reais; valida HTTP,
+persistência, marker read-only e reinício. Ele remove somente seu sandbox gerado.
+Não comprova ainda uma transação completa com o adaptador privilegiado.
+
+## Bootstrap único mínimo, após concluir os ensaios
 
 1. Obter exportação **somente do código**, sem env/secrets/inspect integral, de
    `/usr/local/bin/noox-deploy-test` e `/usr/local/sbin/noox-deploy-test-v2`.

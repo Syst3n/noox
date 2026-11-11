@@ -1,6 +1,6 @@
 'use strict';
 // Transaction core. IO is an explicit adapter; no shell or Docker access here.
-// Live adapter is deliberately NOT shipped until VPS audit and provenance validation.
+// Adapter modules are versioned but remain disconnected from the disabled CLI.
 const REPOSITORY = 'ghcr.io/syst3n/noox-test';
 const ACTIVE = 'noox-v2-preview';
 const ROLLBACK = 'noox-v2-preview-rollback';
@@ -13,12 +13,12 @@ function request(sha, digest) {
   return { sha, digest, image: `${REPOSITORY}@${digest}` };
 }
 function owned(c) {
-  if (!c || !/^[a-f0-9]{64}$/.test(c.id) || c.name === ORIGINAL ||
+  if (!c || !/^[a-f0-9]{64}$/.test(c.id) || (c.name === ORIGINAL || !/^noox-v2-preview(?:-rollback|-archive-[a-f0-9]{32}|-failed-[a-f0-9]{32})?$/.test(c.name)) ||
       c.labels?.['tech.livesysten.noox.environment'] !== 'test' ||
       c.labels?.['tech.livesysten.noox.managed-by'] !== 'executor-v1' ||
       c.data !== '/opt/noox-v2-test/data' || c.port !== '127.0.0.1:3001:3000' ||
       c.control !== '/opt/noox-test-deploy/control:ro' ||
-      c.user !== '1000:1000' || c.privileged || c.extraMounts || c.hostNetwork)
+      c.user !== '1000:1000' || c.privileged !== false || c.extraMounts !== false || c.hostNetwork !== false)
     fail('IDENTITY_MISMATCH');
   return c;
 }
