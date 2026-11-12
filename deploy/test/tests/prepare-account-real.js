@@ -4,7 +4,7 @@ const fs = require('node:fs'), path = require('node:path'), os = require('node:o
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
 const { prepareAccount } = require('../prepare-account');
-const { BASE, HOME, USER, ACTIVE_PATHS, FILES } = require('../account-layout');
+const { BASE: DEFAULT_BASE, HOME: DEFAULT_HOME, USER, ACTIVE_PATHS } = require('../account-layout');
 let phase = 'fixture-gates';
 
 (async () => {
@@ -12,8 +12,13 @@ let phase = 'fixture-gates';
   assert.equal(process.env.NOOX_DISPOSABLE_ACCOUNT_TEST, '1');
   assert.equal(process.env.GITHUB_ACTIONS, 'true');
   assert.match(fs.readFileSync('/etc/os-release', 'utf8'), /VERSION_ID="24.04"/);
-  assert(!fs.existsSync(BASE)); assert(!fs.existsSync(HOME));
+  assert(!fs.existsSync(DEFAULT_BASE)); assert(!fs.existsSync(DEFAULT_HOME));
   for (const file of ACTIVE_PATHS) assert(!fs.existsSync(file));
+  // Hosted runners need not have the VPS's ownership/layout for /opt or /var/lib.
+  // Exercise the unchanged path policy in a canonical root-owned fixture prefix.
+  const anchor = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'noox-account-system-')));
+  const BASE = path.join(anchor, 'base'), HOME = path.join(anchor, 'home');
+  const options = { base: BASE, home: HOME };
   const beforePasswd = fs.readFileSync('/etc/passwd', 'utf8'), beforeGroup = fs.readFileSync('/etc/group', 'utf8');
   const optional = file => fs.existsSync(file) ? fs.readFileSync(file) : null;
   const preserved = new Map(['/etc/sudoers', '/etc/ssh/sshd_config', '/etc/subuid', '/etc/subgid'].map(file => [file, optional(file)]));
@@ -21,14 +26,14 @@ let phase = 'fixture-gates';
   fs.mkdirSync(path.join(BASE, 'state'), { mode: 0o700 });
 
   phase = 'plan';
-  const plan = await prepareAccount();
+  const plan = await prepareAccount(options);
   assert.equal(plan.result, 'plan-only'); assert(!fs.existsSync(HOME));
   assert.deepEqual(fs.readdirSync(path.join(BASE, 'state')), []);
   assert.equal(fs.readFileSync('/etc/passwd', 'utf8'), beforePasswd);
   assert.equal(fs.readFileSync('/etc/group', 'utf8'), beforeGroup);
 
   phase = 'apply';
-  const result = await prepareAccount({ apply: true });
+  const result = await prepareAccount({ ...options, apply: true });
   assert.equal(result.result, 'account-prepared-inactive'); assert.equal(result.uid, plan.uid);
   assert.equal(result.ssh, 'disabled'); assert.equal(result.sudo, 'denied');
   phase = 'preservation-and-idempotency';
@@ -37,12 +42,13 @@ let phase = 'fixture-gates';
   assert.equal(group.split('\n').filter(line => !line.startsWith(USER + ':')).join('\n'), beforeGroup);
   for (const [file, bytes] of preserved) assert.deepEqual(optional(file), bytes);
   for (const file of ACTIVE_PATHS) assert(!fs.existsSync(file));
+  assert(!fs.existsSync(DEFAULT_BASE)); assert(!fs.existsSync(DEFAULT_HOME));
   assert.deepEqual(fs.readdirSync(HOME), []); assert.equal(fs.statSync(HOME).uid, 0);
   assert.equal(fs.statSync(HOME).mode & 0o777, 0o700);
   const ledgerFile = path.join(BASE, 'state/account-preparation.json');
   const ledgerBytes = fs.readFileSync(ledgerFile), ledger = JSON.parse(ledgerBytes);
   assert.equal(ledger.phase, 'ready');
-  assert.equal((await prepareAccount({ apply: true })).result, 'already-prepared-inactive');
+  assert.equal((await prepareAccount({ ...options, apply: true })).result, 'already-prepared-inactive');
   assert(fs.readFileSync(ledgerFile).equals(ledgerBytes));
 
   phase = 'inactive-templates';

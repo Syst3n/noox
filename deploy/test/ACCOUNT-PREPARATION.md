@@ -55,7 +55,10 @@ preservação do usuário legado/env. A suíte padrão totaliza 239 casos.
 
 O job separado `account-preparation` executa o teste real em runner Ubuntu 24.04
 descartável, como root com ambiente limpo e token de repositório não persistido.
-Exercita getent/groupadd/useradd/id/visudo/sudo reais, confere conta expirada e
+Usa base/home de fixture root próprios, pois os diretórios globais do runner não
+necessariamente têm a política de ownership da VPS. A validação de diretórios
+permanece a mesma; os paths fixos da VPS ainda exigem plan próprio. Exercita
+getent/groupadd/useradd/id/visudo/sudo reais, confere conta expirada e
 bloqueada, preservação das entradas antigas e configurações globais, scripts
 inativos e acesso ao mesmo dado sintético por UID 1000 versus o UID novo.
 Não executa sshd nem testa sessão SSH. Não usa a VPS. O fixture exige sinalização
