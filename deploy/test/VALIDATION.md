@@ -1,7 +1,7 @@
 # Validação desta entrega
 
-- 243 testes da suíte padrão validados localmente em Node 22.23.5 nesta revisão;
-  CI deve confirmar a execução conjunta. A versão anterior passou 215 testes no CI.
+- 256 testes da suíte padrão validados localmente em Node 22.23.5 nesta revisão;
+  CI deve confirmar a execução conjunta. A versão anterior passou 243 testes no CI.
 - A versão anterior passou 24 cenários de transação Docker em Node 22, incluindo
   assinatura inválida diante de journal pendente sem disparar recuperação.
   O CI executará a suíte completa, além do ensaio separado
@@ -45,8 +45,9 @@ O proprietário confirmou chave/Secret dedicados, confiança pública root, Node
 isolado, instalação inativa do runtime anterior e assinatura do recibo real na
 VPS. O CI construiu/publicou a imagem Noox/FFmpeg real e manteve o job de deploy
 ignorado. Commit, digest, run e limites constam em [OWNER-SETUP.md](OWNER-SETUP.md).
-Nenhuma conta, UID/GID, dado, SSH, sudo ou contêiner da VPS foi alterado por esses
-procedimentos. Não houve streaming ou deploy/health da imagem nova na VPS.
+Na etapa seguinte o proprietário criou a conta nova 500:500 inativa. Dados,
+UID/GID antigos, SSH/sudo ativos e contêineres foram preservados.
+Não houve streaming ou deploy/health da imagem nova na VPS.
 CLI/wrapper/job remoto permanecem bloqueados; não se declara automação completa.
 
 ## Novo cliente de metadados — ainda não instalado na VPS
@@ -86,4 +87,14 @@ O job real de runner Ubuntu 24.04 descartável passou, conferindo expiração,
 senha bloqueada/nologin, negação explícita de sudo, templates inativos,
 separação de UID e preservação da configuração e entradas antigas;
 [ACCOUNT-PREPARATION.md](ACCOUNT-PREPARATION.md) descreve efeitos e limites.
-Nenhuma conta ou arquivo de acesso dessa preparação foi instalado na VPS.
+O proprietário confirmou account-prepared-inactive na VPS, conta 500:500 e
+arquivos somente no staging privado. Nenhum acesso SSH/sudo ativo foi instalado.
+
+## Observação pública do host SSH
+
+13 testes novos usam chave pública descartável e ssh-keygen real para conferir
+o fingerprint; keyscan é substituído por fixtures. Cobrem pin independente,
+endpoint fixo TEST:22, formato estrito, chave divergente/resposta mista e ausência
+de credenciais. O pin local da VPS foi informado pelo proprietário e fixado em
+ssh-host.json. O resultado real de rede deverá ser conferido no workflow dedicado;
+os testes padrão continuam usando fixtures e não fazem login.

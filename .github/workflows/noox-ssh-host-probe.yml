@@ -1,0 +1,29 @@
+name: NOOX TEST - Public SSH host key probe
+on:
+  push:
+    branches: [codex/noox-test-ssh-host-probe]
+    paths:
+      - 'deploy/test/ssh-host.json'
+permissions:
+  contents: read
+jobs:
+  observe-public-host-key:
+    if: github.repository == 'Syst3n/noox' && github.ref == 'refs/heads/codex/noox-test-ssh-host-probe'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Match advertised public host key against owner's independent fingerprint
+        run: node deploy/test/ssh-host-probe.js
+      - uses: actions/upload-artifact@v4
+        with:
+          name: noox-test-ssh-public-host-${{ github.sha }}
+          path: |
+            noox-host-probe-results/known_hosts
+            noox-host-probe-results/check.json
+          if-no-files-found: error

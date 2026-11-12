@@ -65,8 +65,9 @@ continuam bloqueados.
 
 ## Situação atual
 
-- Nenhuma alteração de conta, grupo, UID, dados, SSH, sudo ou contêiner na VPS.
-- PRs #2, #3 e #4 integradas somente em test. Proprietário concluiu a preparação inativa e
+- Conta/grupo novos nooxdeploy-ci 500:500 preparados inativos pelo proprietário.
+  Dados, UID/GID 1000 antigos, SSH/sudo ativos e contêineres foram preservados.
+- PRs #2 a #5 integradas somente em test. Proprietário concluiu a preparação inativa e
   a assinatura do recibo real. Transporte/entry point continuam pendentes;
   a preparação não habilita deploy.
 - Não são necessários mais comandos na VPS para desenvolver os testes e o
@@ -78,8 +79,8 @@ continuam bloqueados.
 versão inativa. [SIGNING.md](SIGNING.md) registra a recusa real de atestação para
 este repositório privado pessoal e a alternativa Ed25519 com confiança root
 explícita. Chave dedicada, política root e Secret já foram configurados pelo
-proprietário; o recibo da imagem real foi validado na VPS. Conta nova e transporte
-continuam pendentes. O novo adaptador de leitura de metadados requer token
+proprietário; o recibo da imagem real foi validado na VPS. Conta nova foi preparada
+inativa; transporte continua pendente. O novo adaptador de leitura de metadados requer token
 temporário explícito do futuro CI e não usa a autenticação administrativa inicial.
 As bibliotecas de entrada/transporte em [TRANSPORT.md](TRANSPORT.md) preservam
 todos os gates: parser e pipe testados não equivalem a sudo/SSH configurados.
