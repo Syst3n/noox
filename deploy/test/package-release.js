@@ -1,6 +1,6 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
-const FILES=Object.freeze(['account-policy.js','docker.js','executor.js','flock.js','github-metadata.js','journal.js','provenance.js','runtime.js','signed-image.js','signature-trust.js']);
+const FILES=Object.freeze(['account-policy.js','docker.js','executor.js','flock.js','github-metadata.js','journal.js','provenance.js','request-protocol.js','root-entry.js','runtime.js','signed-image.js','signature-trust.js']);
 const digest=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 function readRegular(file,max=262144,owner) {
  const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);

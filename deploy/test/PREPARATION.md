@@ -4,6 +4,9 @@
 O CI de PR publica `noox-runtime-preparation-<sha>`. O pacote contém somente os
 módulos permitidos, commit declarado e tamanhos/hashes; não inclui env, dados,
 chaves, scripts exportados da VPS ou código da aplicação/imagem.
+São doze módulos, incluindo parser do protocolo e entrada root inativa; o cliente
+SSH de CI não integra o pacote root. CLI da entrada continua bloqueado e o
+instalador não gera launcher ou regra sudo.
 
 O manifesto detecta alterações e erros de cópia; não é prova criptográfica de
 origem. O proprietário deve obter pacote e instalador do commit revisado no GitHub

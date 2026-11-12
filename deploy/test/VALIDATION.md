@@ -1,8 +1,10 @@
 # Validação desta entrega
 
-- 183 testes da suíte padrão validados localmente em Node 22.23.5 nesta revisão;
-  CI deve confirmar a execução conjunta. A versão anterior passou 165 testes no CI.
-- 23 cenários de transação Docker passaram em Node 22, além do ensaio separado
+- 215 testes da suíte padrão validados localmente em Node 22.23.5 nesta revisão;
+  CI deve confirmar a execução conjunta. A versão anterior passou 183 testes no CI.
+- A versão anterior passou 23 cenários de transação Docker em Node 22;
+  esta revisão acrescenta o 24º caso: assinatura inválida diante de journal
+  pendente não pode disparar recuperação. O CI executará a suíte completa, além do ensaio separado
   de HTTP/guard em contêiner descartável. Nenhum ensaio executa na VPS.
 - HTTP local real: 401/200, persistência do modo finish, bloqueio de mutações e
   reinício com marker preservado; durante deploy um start real recebe 503.
@@ -56,6 +58,15 @@ JSON inválido e ocultação de erros/stderr que contêm token descartável. A a
 real é validada antes de invocar o cliente. Nenhum token real foi usado nesses
 testes, e a consulta real do procedimento anterior não exercitou esse novo cliente.
 O escopo e a expiração do futuro token dependem do job de CI, ainda não implementado.
+
+## Entrada e transporte ainda bloqueados
+
+32 testes adicionais passam para frame canônico/limites/EOF/UTF-8, erros de stdin,
+identidade sudo, recusa antes de montar runtime, erros sanitizados, restrições do
+comando SSH, chave/known_hosts e retorno remoto. Há pipe real entre processos com
+assinatura real e runtime/metadados de teste; não há sessão SSH ou regra sudo real.
+Nenhum token definitivo foi usado. [TRANSPORT.md](TRANSPORT.md) distingue a entrada
+proposta, os gates ainda fechados e o fluxo de CI separado necessário.
 
 ## Helper de configuração inicial por terminal VPS
 

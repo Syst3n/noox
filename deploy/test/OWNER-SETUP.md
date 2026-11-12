@@ -43,14 +43,19 @@ Ancestrais, binário e configuração são conferidos antes de cada consulta.
 
 O formato de um token não prova escopo nem validade temporal. O futuro workflow
 deve fornecer token efêmero com `contents: read` e `actions: read` em job próprio.
-Transporte desse token por stdin, entry point privilegiado e permissões do job
-ainda precisam de implementação/revisão. Não enviar token por chat ou argv.
+Transporte desse token por stdin e entrada root têm bibliotecas propostas em
+[TRANSPORT.md](TRANSPORT.md), com CLIs bloqueados. Launcher, instalação e
+permissões do job ainda precisam de revisão. Não enviar token por chat ou argv.
 As permissões/owner do binário gh instalado ainda devem ser conferidas antes de
 usar o novo adaptador na VPS; instalação via tar pode preservar owner do arquivo.
 O adaptador recusa um binário que não seja root-owned e protegido contra escrita.
 
-Esta revisão acrescenta um décimo módulo ao pacote e o diretório vazio ao
-instalador. Não modifica a versão já preparada, não seleciona runtime ativo e
+PR #3 acrescentou o décimo módulo ao pacote e o diretório vazio ao instalador,
+e foi integrada somente em test no commit `e8490a7043a7494495fa82f584d885b9f8cc0756`.
+A prova do recibo anterior é histórica; o verificador continua exigindo HEAD
+atual para um pedido novo, sem autorizar replay do commit antigo.
+A revisão de transporte acrescenta mais dois módulos inativos (protocolo e entrada).
+Não modifica a versão já preparada na VPS, não seleciona runtime ativo e
 não habilita CLI, wrapper, SSH, sudo, conta, job remoto ou contêiner.
 
 ## Pendências de ativação

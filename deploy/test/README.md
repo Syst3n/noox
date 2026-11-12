@@ -95,6 +95,8 @@ transação. O candidato falho é parado e preservado; o anterior volta ao nome 
 antes do start/health. Reexecução tolera candidato já arquivado como falho. Journal
 `committed` exige o ID candidato correto e health antes de liberar o bloqueio.
 Falha do rollback conserva journal e marcador, para diagnóstico e nova recuperação.
+Um pedido novo verifica assinatura e CI sob lock antes de ler/reconciliar um
+journal pendente. Pedido não aprovado não pode disparar rollback ou liberar marker.
 
 O anterior fica em `noox-v2-preview-rollback`; rollback antigo parado pode ser
 renomeado para `noox-v2-preview-archive-<32 hex>`. `noox-v2-preview-backup` é
@@ -111,6 +113,9 @@ PRs executam testes e sintaxe. Build/push só roda em `refs/heads/test`; a image
 recebe labels OCI e provenance BuildKit. O CI registra digest, SHA, run ID e
 attempt no artifact `noox-test-image-<sha>-<attempt>`. O job `deploy-test` tem
 `if: ${{ false }}` e não contém SSH. Não configura nem consome secrets remotos.
+O futuro transporte exige um run de build já concluído em execução separada;
+não basta remover esse if do job do mesmo run. [TRANSPORT.md](TRANSPORT.md)
+documenta protocolo stdin, bibliotecas propostas e gates ainda fechados.
 A opção nativa usa `actions/attest-build-provenance` fixada em commit, somente
 com `NOOX_TEST_SIGNATURE_METHOD=github-attestation` e
 `NOOX_TEST_ATTESTATIONS_ENABLED=true` nas variáveis do repositório. A variável não
@@ -221,6 +226,8 @@ permanece o método nativo original, que recusa a implantação neste cenário.
 
 [PREPARATION.md](PREPARATION.md) descreve o pacote de runtime com manifesto e o
 instalador que só grava versão inativa; ambos têm testes de filesystem reais.
-Nenhuma chave definitiva, secret, conta, configuração SSH/sudo ou versão ativa foi
-instalada. Os entry points e o job remoto continuam bloqueados. O recebimento do
+O proprietário confirmou chave/Secret, confiança pública e versão inativa;
+[OWNER-SETUP.md](OWNER-SETUP.md) registra a evidência. Conta e configuração SSH/sudo
+continuam pendentes, sem versão ativa selecionada. Os entry points e o job remoto
+continuam bloqueados. O recebimento do
 recibo assinado pelo futuro gateway também exige revisão antes de ativação.

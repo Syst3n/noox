@@ -8,6 +8,11 @@ const GH_RELATIVE = 'tools/gh-2.103.3/bin/gh';
 const GH_BINARY = path.join(BASE, GH_RELATIVE);
 const CONFIG_NAME = 'github-runtime-empty';
 
+function validateMetadataToken(token) {
+  if (typeof token !== 'string' || !/^[A-Za-z0-9_]{20,255}$/.test(token))
+    throw Error('CI_METADATA_TOKEN_REQUIRED');
+}
+
 function trustedPath(file, owner, directory, privateMode = false) {
   const stat = fs.lstatSync(file);
   if (fs.realpathSync(file) !== file || stat.uid !== owner ||
@@ -19,8 +24,7 @@ function trustedPath(file, owner, directory, privateMode = false) {
 // Options are library-only filesystem/process fixtures. The privileged runtime
 // never accepts paths, owners, environment variables or executables from callers.
 function metadataCommand(token, receipt, { base = BASE, owner = 0, execute = execFile } = {}) {
-  if (typeof token !== 'string' || !/^[A-Za-z0-9_]{20,255}$/.test(token))
-    throw Error('CI_METADATA_TOKEN_REQUIRED');
+  validateMetadataToken(token);
   if (typeof receipt?.runId !== 'string' || !/^[1-9][0-9]{0,19}$/.test(receipt.runId))
     throw Error('INVALID_CI_RECEIPT');
 
@@ -72,4 +76,4 @@ function metadataCommand(token, receipt, { base = BASE, owner = 0, execute = exe
   };
 }
 
-module.exports = { metadataCommand, GH_BINARY, CONFIG_NAME };
+module.exports = { metadataCommand, validateMetadataToken, GH_BINARY, CONFIG_NAME };

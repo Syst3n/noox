@@ -51,7 +51,9 @@ runtime de produção e não foram flexibilizados para acomodar os testes.
 
 ## Cenários
 
-23 cenários: assinatura alterada recusada antes de stop; sucesso; falhas injetadas de stop/rename/create/start/health e três
+24 cenários: assinatura alterada recusada antes de stop e diante de journal
+pendente (sem recuperar, remover marker ou alterar seus bytes); sucesso;
+falhas injetadas de stop/rename/create/start/health e três
 fases do journal; HTTP 500 real; rollback falho seguido de nova recuperação;
 SIGKILL após prepared, stop, rename, replaced, create, created, start e committed;
 recusa com desired ativo; recusa com processo ffmpeg; cinco deploys sucessivos

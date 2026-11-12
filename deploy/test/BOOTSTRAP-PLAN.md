@@ -51,7 +51,8 @@ continuam bloqueados.
    O sudo antigo permanece negado durante toda a migração.
 6. Só após testes e revisão, conceder à conta nova regra sudo exata para o novo
    executor, sem shell genérico, wildcards amplos ou execução arbitrária. Validar
-   argumentos SHA/digest/run/attempt antes de qualquer operação privilegiada.
+   launcher sem argumentos e validar SHA/digest/run/attempt no frame limitado
+   recebido por stdin, antes de qualquer recuperação ou alteração de contêiner.
 7. Proprietário configura secrets GitHub em escopo TEST; NOOX_TEST_USER aponta
    para a conta nova. Habilitar assinatura só com suporte comprovado. Deploy
    automático exige nova alteração explícita e revisada; job continua if:false.
@@ -77,3 +78,5 @@ explícita. Chave dedicada, política root e Secret já foram configurados pelo
 proprietário; o recibo da imagem real foi validado na VPS. Conta nova e transporte
 continuam pendentes. O novo adaptador de leitura de metadados requer token
 temporário explícito do futuro CI e não usa a autenticação administrativa inicial.
+As bibliotecas de entrada/transporte em [TRANSPORT.md](TRANSPORT.md) preservam
+todos os gates: parser e pipe testados não equivalem a sudo/SSH configurados.

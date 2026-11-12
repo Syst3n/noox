@@ -151,3 +151,13 @@ test('missing guard version refuses legacy bootstrap before download',async()=>{
   const io=fake();io.statusOverride={deployGuardVersion:undefined};
   await assert.rejects(deploy(io,sha,digest),/TEST_BUSY/);assert(!io.calls.includes('pull'));
 });
+
+test('unapproved request cannot read or reconcile a pending journal or touch drain',async()=>{
+  const io=fake();io.journal={sha,digest,id:'f'.repeat(32),previous:id(1),phase:'prepared'};
+  io.marker=true;io.failure='provenance';let journalReads=0;
+  const previous=structuredClone(io.journal),before=structuredClone(io.containers);
+  io.load=async()=>{journalReads++;return structuredClone(io.journal)};
+  await assert.rejects(deploy(io,sha,digest),/provenance/);
+  assert.equal(journalReads,0);assert.deepEqual(io.calls,['provenance']);
+  assert.deepEqual(io.journal,previous);assert.deepEqual(io.containers,before);assert.equal(io.marker,true);
+});
