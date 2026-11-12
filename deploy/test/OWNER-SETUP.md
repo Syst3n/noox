@@ -85,6 +85,12 @@ ativo auditado e permissões exatas permanecem pendentes.
 janela sem live, snapshot dos dados e restauração comprovada. Manter o MAIN,
 dados/UID/GID existentes e backups originais preservados.
 
-O helper de [SSH-CLIENT-KEY.md](SSH-CLIENT-KEY.md) foi preparado para gerar chave
-de cliente nova na VPS e enviá-la por stdin a Secret dedicado. Ainda não foi
-executado pelo proprietário e não instala chave ou permissão de acesso.
+O proprietário executou o helper de [SSH-CLIENT-KEY.md](SSH-CLIENT-KEY.md) do
+commit `463ad95eb401484d61b1fd975c61caa5f4ca6094` após conferir seu checksum.
+O check passou e o apply retornou NOOX_TEST_CI_SSH_KEY_STAGED. Fingerprint
+público independente do cliente novo:
+`SHA256:FRDGhvxFkpls4LUyzQ4Q82ujDBDm2mgLY4iy4THWY0M`.
+O resultado confirmou SSH disabled, sudo denied e deployment disabled. A privada
+foi enviada por stdin ao Secret dedicado; Codex recebeu somente esse resultado
+público. O helper não instala chave ou permissão de acesso. Não repetir a geração.
+O próximo ensaio deriva a pública do Secret dentro do CI, sem conexão à VPS.

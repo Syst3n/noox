@@ -1,7 +1,8 @@
 # Validação desta entrega
 
-- 273 testes da suíte padrão validados localmente em Node 22.23.5 nesta revisão;
-  CI deve confirmar a execução conjunta. A versão anterior passou 271 testes no CI.
+- A revisão anterior passou 273 testes padrão, 24 cenários Docker, HTTP/guard,
+  pacote inativo e fixture real de conta no CI run 43306219148.
+  Esta revisão acrescenta cinco testes da conferência de identidade do cliente.
 - A versão anterior passou 24 cenários de transação Docker em Node 22, incluindo
   assinatura inválida diante de journal pendente sem disparar recuperação.
   O CI executará a suíte completa, além do ensaio separado
@@ -110,7 +111,15 @@ limpo, permissões, não sobrescrita e falha parcial preservada sem logging priv
 A primeira execução na VPS validou o checksum e recusou a consulta de nomes antes
 de gerar material: a revisão anterior usava `--limit`, que o CLI não aceita.
 Esta revisão usa endpoints REST paginados e testa falhas de ambas as consultas
-antes da geração. O proprietário ainda precisa executar o helper corrigido;
-não há confirmação de cadastro real de seu Secret nem instalação de
+antes da geração. O proprietário executou a correção do commit 463ad95e e
+reportou CHECK_OK, STAGED e o fingerprint público independente do cliente,
+com SSH disabled, sudo denied e deployment disabled. Não houve instalação de
 authorized_keys ou abertura de acesso. [SSH-CLIENT-KEY.md](SSH-CLIENT-KEY.md)
 descreve efeitos e limites. Chaves de teste não autorizam acesso a serviço algum.
+
+Cinco testes novos de verify-ssh-client-key.sh usam pares descartáveis e
+ssh-keygen real: derivação da identidade privada/pública, Variable divergente,
+outra privada válida, privada ausente/corrompida e contexto/argumentos recusados.
+Conferem ausência de chave nos logs e remoção do diretório temporário em sucesso
+ou falha. Não contêm a chave definitiva. O workflow separado fará a primeira
+conferência do Secret real dentro do GitHub, sem autenticação ou deploy remoto.

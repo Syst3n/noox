@@ -46,13 +46,41 @@ entra em argv/variável shell/log/artifact; erros de upload não ecoam stderr br
 O stdout contém apenas confirmação e fingerprint público do cliente.
 Esse cadastro inicial usa Secret do repositório. Ele ainda não implementa
 isolamento por GitHub Environment/branch; a proteção do job e do uso do Secret
-integra a revisão de ativação futura. Nenhum workflow o consome nesta entrega.
+integra a revisão de ativação futura. Somente o workflow de conferência local da
+identidade descrito abaixo consome o Secret; nenhum job de deploy o usa.
 
 Não instala authorized_keys, chave pública na home, launcher, sudoers ou sshd_config;
 não libera shell/expiração, faz login ou modifica contêiner/dados. Os workflows de
 deploy e CLIs permanecem bloqueados e ainda não referenciam esse Secret novo.
 A identidade do cliente ainda precisará ser conferida no CI e vinculada ao
 forced command restrito, em etapa própria, antes da autenticação real.
+
+## Cadastro confirmado e conferência no CI
+
+O proprietário executou o helper do commit
+`463ad95eb401484d61b1fd975c61caa5f4ca6094`, com checksum
+`2eaef24bd716e2f6bc1027c37a4286a56855ef61a2f3755c0c0517dc0cbfb0dd`.
+Retornou CHECK_OK, STAGED e fingerprint público independente do cliente
+`SHA256:FRDGhvxFkpls4LUyzQ4Q82ujDBDm2mgLY4iy4THWY0M`, com SSH disabled,
+sudo denied e deployment disabled. Não repetir a geração.
+
+`noox-ssh-client-check.yml` só dispara por push na branch
+`codex/noox-test-ci-client-key` que altere o workflow ou
+`verify-ssh-client-key.sh`. O job tem contents:read, checkout sem persistência de
+credenciais e timeout de dois minutos. Não roda em pull_request/dispatch nem usa
+sudo, ssh, rede para a VPS ou artifacts. O Secret fica no ambiente de uma única
+etapa, dentro do runner descartável do GitHub; não é recebido pelo Codex.
+
+O script exige contexto fixo e a Variable igual ao pin independente informado
+pelo proprietário. Grava a privada em diretório temporário exclusivo 0700 com
+arquivo 0600, remove a variável exportada, deriva a pública com ssh-keygen e
+compara seu fingerprint Ed25519 com esse mesmo pin. Apaga o diretório por trap
+tanto no sucesso quanto na recusa. Erros são códigos fixos, sem stderr do parser
+de chave. A saída de sucesso contém somente marcador, fingerprint público,
+commit e authentication/deployment not-attempted. O fingerprint sozinho não
+vem de uma Variable autoconsistente: ele é derivado da privada real no runner e
+comparado ao valor independente fixado no código. Isso ainda não é login ou
+autorização SSH. O resultado do primeiro run deve ser verificado separadamente.
 
 ## Falha, repetição e backup
 
