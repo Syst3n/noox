@@ -36,6 +36,9 @@ continuam bloqueados.
 2. Criar a conta nova e grupo privado somente depois da revisão do instalador;
    senha bloqueada, acesso SSH dedicado com chave nova e verified host key.
    Não copiar chave privada da VPS. Não adicionar conta ao grupo Docker/sudo.
+   [ACCOUNT-PREPARATION.md](ACCOUNT-PREPARATION.md) prepara inicialmente uma conta
+   expirada, senha bloqueada, shell nologin e home root vazio, sem chaves ou sudo.
+   Essa preparação inativa é anterior à instalação/ativação do transporte.
 3. Instalar chaves públicas, forced command, journal, lock e executor em caminhos
    root-owned dedicados e versionados. Não sobrescrever wrappers legados ou
    ativar regras sudo existentes. Arquivos de chave pública precisam ser legíveis
@@ -63,7 +66,7 @@ continuam bloqueados.
 ## Situação atual
 
 - Nenhuma alteração de conta, grupo, UID, dados, SSH, sudo ou contêiner na VPS.
-- PR #2 integrado somente em test. Proprietário concluiu a preparação inativa e
+- PRs #2, #3 e #4 integradas somente em test. Proprietário concluiu a preparação inativa e
   a assinatura do recibo real. Transporte/entry point continuam pendentes;
   a preparação não habilita deploy.
 - Não são necessários mais comandos na VPS para desenvolver os testes e o
@@ -80,3 +83,5 @@ continuam pendentes. O novo adaptador de leitura de metadados requer token
 temporário explícito do futuro CI e não usa a autenticação administrativa inicial.
 As bibliotecas de entrada/transporte em [TRANSPORT.md](TRANSPORT.md) preservam
 todos os gates: parser e pipe testados não equivalem a sudo/SSH configurados.
+O helper separado de conta não faz parte do pacote de runtime: pode mostrar plan
+ou preparar uma identidade ainda sem acesso, sem selecionar versão ativa.

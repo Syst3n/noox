@@ -8,6 +8,25 @@ on:
       - '.github/workflows/noox-validate.yml'
   workflow_dispatch:
 jobs:
+  account-preparation:
+    name: Prepare inactive account on disposable Ubuntu
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test actual account tools and inactive access files on this disposable runner
+        run: |
+          noox_node=$(command -v node)
+          sudo --non-interactive -- /usr/bin/env -i \
+            PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LANG=C LC_ALL=C \
+            GITHUB_ACTIONS=true NOOX_DISPOSABLE_ACCOUNT_TEST=1 \
+            "$noox_node" "$GITHUB_WORKSPACE/deploy/test/tests/prepare-account-real.js"
   syntax:
     runs-on: ubuntu-latest
     steps:
