@@ -82,3 +82,30 @@ imagem TEST assinada por ela ou validação de ponta a ponta na VPS ainda.
 A rotação requer nova chave/secret e atualização explícita da confiança root,
 comprovando nova assinatura antes de remover confiança anterior. Não automatizar
 rotação pelo conteúdo do recibo nem confiar em keyId fornecido pelo chamador.
+
+## Alternativa para quem só usa o terminal da VPS
+
+O proprietário confirmou OpenSSL 3.0.13 e instalou GitHub CLI 2.103.3 isolado em
+`/opt/noox-test-deploy/tools`, com checksum oficial conferido. A autenticação de
+bootstrap usa perfil separado `github-bootstrap-auth`; não altera SSH ou Git do
+projeto. O helper `bootstrap-signing.sh` é independente de Node/npm na VPS.
+
+`bash deploy/test/bootstrap-signing.sh --check` consulta somente conta/admin e
+metadados dos nomes de secrets/variables. `--apply` faz a configuração inicial:
+valida a conta Syst3n e o repositório fixo, exige ausência da chave/configuração,
+cria uma chave Ed25519 nova com OpenSSL em `signing-bootstrap` root 0700, mantém
+privada 0600 e envia ao Actions Secret por stdin do gh. Define fingerprint público
+e método ed25519. O stdout contém só confirmação e fingerprint, nunca PEM.
+
+Este é um procedimento específico para gerar chave NOVA na VPS quando não há
+terminal local disponível. Não lê/reutiliza/exporta chave SSH existente. A chave
+privada permanece protegida na pasta de bootstrap até o proprietário decidir
+sobre backup/remoção; não é instalada no runtime nem publicada no GitHub como
+arquivo. Não usar cat ou enviar chave/código de login ao chat.
+
+O helper não instala a confiança pública em seu path ativo, não cria contas,
+não muda SSH/sudo, não executa Docker e não habilita workflow de deploy. Se já
+existe secret/variable ou pasta de chave, aborta sem sobrescrever. Se falhar depois
+de algum upload, preserva material/configuração parcial: diagnosticar e retomar
+sem gerar chave diferente. A configuração continua não executada até confirmação
+do proprietário; os testes usam cliente gh falso, OpenSSL real e pastas temporárias.

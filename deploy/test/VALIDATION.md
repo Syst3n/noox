@@ -43,3 +43,12 @@ VPS, recibo de imagem TEST real validado, apply root na VPS ou transporte remoto
 ativado. Também não houve build completo Noox/FFmpeg nesse sandbox nem streaming.
 Nenhuma conta, UID/GID, dado, SSH, sudo ou contêiner da VPS foi alterado.
 CLI/wrapper/job remoto permanecem bloqueados; não se declara automação completa.
+
+## Helper de configuração inicial por terminal VPS
+
+10 testes adicionais passaram: OpenSSL real com chave descartável e envio stdin
+para cliente gh falso, FP compatível com Node, check sem escrita, conta/admin
+incorretos, configuração existente, symlink/permissões e uploads parcialmente
+falhos sem logging de material privado. Somente path e UID esperados são trocados
+na cópia de teste; CLI publicado mantém root e paths fixos. Não houve chamada
+real para cadastrar secrets, geração de chave definitiva ou Docker na VPS pelo Codex.
