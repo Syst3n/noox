@@ -89,6 +89,14 @@ let fixturePaths;
       groupMembersCount: g[3] ? g[3].split(',').length : 0,
       groupMembersOnlySelf: g[3] ? g[3].split(',').every(name => name === USER) : true,
       passwordIsSingleLock: s[1] === '!', expirationDay: s[7] && /^\d+$/.test(s[7]) ? s[7] : 'unset' }));
+    if (error?.message === 'ACCOUNT_SUDO_DENIAL_NOT_PROVED') {
+      const r = spawnSync('/usr/bin/sudo', ['--non-interactive', '--list', '--other-user', USER], {
+        encoding: 'utf8', env: { PATH: '/usr/sbin:/usr/bin:/sbin:/bin', HOME: '/root', LANG: 'C', LC_ALL: 'C' }
+      });
+      // Only a new disposable account and runner policy are involved here.
+      console.error(JSON.stringify({ fixtureSudoOnly: true, status: r.status,
+        stdout: (r.stdout || '').slice(0, 1000), stderr: (r.stderr || '').slice(0, 1000) }));
+    }
   }
   const code = /^ACCOUNT_[A-Z_]+$/.test(error?.message) ? error.message : 'FIXTURE_ASSERTION_FAILED';
   console.error('NOOX_DISPOSABLE_ACCOUNT_REAL_FAILED phase=' + phase + ' code=' + code); process.exitCode = 1;
