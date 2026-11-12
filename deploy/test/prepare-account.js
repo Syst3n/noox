@@ -110,7 +110,9 @@ async function prepareAccount({ apply = false, base = BASE, home = HOME, owner =
     const sudo = command('/usr/bin/sudo', ['--non-interactive', '--list', '--other-user', USER]);
     const denial = `User ${USER} is not allowed to run sudo on `;
     const message = (sudo.stdout + sudo.stderr).trim();
-    if (sudo.status !== 1 || !message.startsWith(denial) || !/^[A-Za-z0-9_.-]+\.$/.test(message.slice(denial.length)))
+    // root can list another user's policy successfully (exit 0) while the
+    // explicit result says that user has no sudo permission. Never trust status alone.
+    if (![0, 1].includes(sudo.status) || !message.startsWith(denial) || !/^[A-Za-z0-9_.-]+\.$/.test(message.slice(denial.length)))
       fail('ACCOUNT_SUDO_DENIAL_NOT_PROVED');
   };
   const plan = () => {

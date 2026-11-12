@@ -13,7 +13,7 @@ async function scenario(fn) {
   const groups = new Map([['root', ['root', 'x', '0', '']], ['nooxdeploy', ['nooxdeploy', 'x', '1000', '']],
     ['docker', ['docker', 'x', '999', '']]]);
   const shadows = new Map(), calls = [], mutations = [];
-  const model = { users, groups, shadows, calls, mutations, fail: '', sudoAllowed: false };
+  const model = { users, groups, shadows, calls, mutations, fail: '', sudoAllowed: false, sudoDenialStatus: 1 };
   const command = (binary, args, input) => {
     calls.push({ binary, args: [...args], input });
     const ok = stdout => ({ status: 0, stdout, stderr: '' });
@@ -26,7 +26,7 @@ async function scenario(fn) {
     if (binary === '/usr/sbin/visudo') { assert.deepEqual(args, ['--check', '--file', '-']); assert.equal(input, FILES['sudoers.inactive']); return ok('stdin: parsed OK\n'); }
     if (binary === '/usr/bin/id') return ok(groups.get(USER)[2] + '\n');
     if (binary === '/usr/bin/sudo') return model.sudoAllowed ? ok('(ALL) ALL\n') :
-      { status: 1, stdout: 'User nooxdeploy-ci is not allowed to run sudo on fixture.\n', stderr: '' };
+      { status: model.sudoDenialStatus, stdout: model.sudoMessage ?? 'User nooxdeploy-ci is not allowed to run sudo on fixture.\n', stderr: '' };
     if (!['/usr/sbin/groupadd', '/usr/sbin/useradd', '/usr/sbin/usermod'].includes(binary)) throw Error('UNEXPECTED_COMMAND');
     if (model.fail === binary) return { status: 1, stdout: '', stderr: 'DISPOSABLE_PRIVATE_ERROR' };
     const ledger = JSON.parse(fs.readFileSync(path.join(base, 'state/account-preparation.json')));
@@ -107,6 +107,15 @@ test('another member of the private group is rejected without resetting the grou
   c.model.groups.get(USER)[3] = USER + ',nooxdeploy';
   await assert.rejects(prepareAccount(c.options), /ACCOUNT_GROUP_NOT_PRIVATE/);
   assert.equal(c.model.groups.get(USER)[3], USER + ',nooxdeploy');
+}));
+
+test('sudo policy listing exit 0 requires explicit denial; neither status alone proves permission or denial', () => scenario(async c => {
+  c.model.sudoDenialStatus = 0;
+  assert.equal((await prepareAccount({ ...c.options, apply: true })).sudo, 'denied');
+  c.model.sudoMessage = 'permission query failed\n';
+  await assert.rejects(prepareAccount(c.options), /ACCOUNT_SUDO_DENIAL_NOT_PROVED/);
+  c.model.sudoDenialStatus = 1;
+  await assert.rejects(prepareAccount(c.options), /ACCOUNT_SUDO_DENIAL_NOT_PROVED/);
 }));
 
 for (const kind of ['user', 'group', 'home', 'home-symlink', 'active-access', 'writable-base', 'public-state', 'staging-extra', 'NSS-error'])

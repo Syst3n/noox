@@ -50,10 +50,13 @@ inspeção root pelo proprietário; não repetir com outra chave/UID nem apagar 
 
 ## Validação e limites
 
-27 testes novos com NSS/comandos injetados cobrem plan sem escrita, IDs/GIDs
+28 testes novos com NSS/comandos injetados cobrem plan sem escrita, IDs/GIDs
 ocupados ou órfãos, fases antes de groupadd/useradd, falhas parciais,
 idempotência, recursos preexistentes, drift e
-preservação do usuário legado/env. A suíte padrão totaliza 242 casos.
+preservação do usuário legado/env. A suíte padrão totaliza 243 casos.
+O teste real mostrou que a consulta root `sudo -l -U` pode terminar com exit 0
+ao informar negação para o outro usuário. O helper exige o texto explícito de
+negação para status 0 ou 1; status isolado, lista de privilégios ou erro são recusados.
 
 O job separado `account-preparation` executa o teste real em runner Ubuntu 24.04
 descartável, como root com ambiente limpo e token de repositório não persistido.

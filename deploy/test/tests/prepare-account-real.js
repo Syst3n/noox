@@ -66,12 +66,14 @@ let fixturePaths;
   phase = 'uid-separation';
   const access = fs.mkdtempSync(path.join(os.tmpdir(), 'noox-account-access-'));
   fs.chmodSync(access, 0o755); fs.mkdirSync(path.join(access, 'data'), { mode: 0o700 });
+  const fixtureNode = path.join(access, 'node');
+  fs.copyFileSync(process.execPath, fixtureNode); fs.chmodSync(fixtureNode, 0o755);
   fs.writeFileSync(path.join(access, 'data/sentinel'), 'DISPOSABLE_MEDIA', { mode: 0o600 });
   for (const file of [path.join(access, 'data'), path.join(access, 'data/sentinel')]) fs.chownSync(file, 1000, 1000);
   for (const [uid, gid, code] of [[1000, 1000, 0], [result.uid, result.gid, 13]]) {
     const child = spawnSync('/usr/bin/setpriv', ['--reuid', String(uid), '--regid', String(gid), '--clear-groups', '--',
-      process.execPath, '-e', "try{require('fs').readFileSync(process.argv[1]);process.exit(0)}catch(e){process.exit(e.code==='EACCES'?13:99)}", path.join(access, 'data/sentinel')],
-    { encoding: 'utf8', env: { PATH: '/usr/bin:/bin' } });
+      fixtureNode, '-e', "try{require('fs').readFileSync(process.argv[1]);process.exit(0)}catch(e){process.exit(e.code==='EACCES'?13:99)}", path.join(access, 'data/sentinel')],
+    { cwd: '/', encoding: 'utf8', env: { PATH: '/usr/bin:/bin' } });
     assert.equal(child.status, code);
   }
   // This runner is discarded by Actions. No userdel/groupdel or broad cleanup.
@@ -95,7 +97,8 @@ let fixturePaths;
       });
       // Only a new disposable account and runner policy are involved here.
       console.error(JSON.stringify({ fixtureSudoOnly: true, status: r.status,
-        stdout: (r.stdout || '').slice(0, 1000), stderr: (r.stderr || '').slice(0, 1000) }));
+        stdoutLength: (r.stdout || '').length, stderrLength: (r.stderr || '').length,
+        explicitDenial: (r.stdout || '').startsWith('User ' + USER + ' is not allowed to run sudo on ') }));
     }
   }
   const code = /^ACCOUNT_[A-Z_]+$/.test(error?.message) ? error.message : 'FIXTURE_ASSERTION_FAILED';

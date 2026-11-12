@@ -1,6 +1,6 @@
 # Validação desta entrega
 
-- 242 testes da suíte padrão validados localmente em Node 22.23.5 nesta revisão;
+- 243 testes da suíte padrão validados localmente em Node 22.23.5 nesta revisão;
   CI deve confirmar a execução conjunta. A versão anterior passou 215 testes no CI.
 - A versão anterior passou 24 cenários de transação Docker em Node 22, incluindo
   assinatura inválida diante de journal pendente sem disparar recuperação.
@@ -79,7 +79,7 @@ real para cadastrar secrets, geração de chave definitiva ou Docker na VPS pelo
 
 ## Preparação de conta inativa
 
-27 testes adicionais passam para plan sem escrita, ID livre/grupo exclusivo,
+28 testes adicionais passam para plan sem escrita, ID livre/grupo exclusivo,
 durabilidade das fases anteriores às mutações, recusa de recursos desconhecidos,
 preservação de falhas parciais, idempotência e invariantes de conta/arquivos.
 O novo job de runner Ubuntu descartável deverá comprovar as ferramentas reais;
