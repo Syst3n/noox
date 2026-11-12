@@ -1,0 +1,75 @@
+# Plano de separação de identidades e bootstrap
+
+Documento preparado para revisão; nenhuma etapa deste plano foi executada na VPS.
+A publicação deste plano e do relatório no PR privado foi autorizada pelo proprietário. Não constitui instrução para ativar sudo.
+
+## Decisão: preservar o UID/GID dos dados
+
+As consultas fornecidas pelo proprietário confirmaram nooxdeploy e node no
+contêiner TEST com UID/GID 1000, além do mount TEST já identificado. Modos 0700
+não separam processos com o mesmo UID. Sudo negado não retira o acesso de um
+usuário aos arquivos que lhe pertencem.
+
+Preservar UID/GID 1000 da aplicação e dos dados. Não executar chown, usermod -u,
+usermod -g ou mudança de nome da conta atual. Esses IDs podem ser usados por
+outros contêineres, inclusive MAIN, e isso não foi inspecionado. Não tocar neles.
+
+Preparar uma nova conta de transporte/implantação, proposta `nooxdeploy-ci`, com
+UID e grupo privado distintos de 0 e 1000, sem grupos suplementares e sem acesso
+ao socket Docker. Confirmar ausência de conta/grupo preexistente antes de criar;
+se houver colisão, abortar e revisar, nunca reutilizar automaticamente.
+
+O runtime agora recusa identidade de implantação ausente, UID/GID da aplicação,
+grupo suplementar, grupo primário inesperado e GID do socket Docker. A verificação
+é só leitura; não cria conta nem concede permissões. Todos os entry points remotos
+continuam bloqueados.
+
+## Sequência de implantação inicial a completar e aprovar
+
+1. A suíte de transação já cobre deploy, falhas de stop/rename/create/start/health,
+   rollback, SIGKILL por fase e reconciliação em Docker local, com transporte de
+   sandbox. Ainda validar o entry point/paths/conta privilegiados reais no ambiente
+   de instalação e o recibo da imagem real assinado pela chave definitiva antes de
+   ativar acesso. O método Ed25519 só requer gh api, não gh attestation.
+2. Criar a conta nova e grupo privado somente depois da revisão do instalador;
+   senha bloqueada, acesso SSH dedicado com chave nova e verified host key.
+   Não copiar chave privada da VPS. Não adicionar conta ao grupo Docker/sudo.
+3. Instalar chaves públicas, forced command, journal, lock e executor em caminhos
+   root-owned dedicados e versionados. Não sobrescrever wrappers legados ou
+   ativar regras sudo existentes. Arquivos de chave pública precisam ser legíveis
+   pelo sshd na configuração escolhida; não presumir permissões sem testar login.
+4. Preservar os backups existentes por ID. Tirar snapshot dos dados TEST com ele
+   inativo e comprovar restauração no sandbox antes de trocar a primeira imagem.
+   Novo TEST usa dados atuais, guard read-only, UID/GID 1000, init e limites já
+   planejados. Não adotar o contêiner legado somente adicionando labels.
+5. Com nova conexão restrita testada, desautorizar o caminho de deploy antigo
+   para SSH, preservando cópias de configuração para recuperação. Não remover a
+   conta UID 1000 nem mudar dados. Não desligar acesso root/administrativo usado
+   pelo proprietário, não alterar MAIN e não aplicar regra SSH global sem revisão.
+   O sudo antigo permanece negado durante toda a migração.
+6. Só após testes e revisão, conceder à conta nova regra sudo exata para o novo
+   executor, sem shell genérico, wildcards amplos ou execução arbitrária. Validar
+   argumentos SHA/digest/run/attempt antes de qualquer operação privilegiada.
+7. Proprietário configura secrets GitHub em escopo TEST; NOOX_TEST_USER aponta
+   para a conta nova. Habilitar assinatura só com suporte comprovado. Deploy
+   automático exige nova alteração explícita e revisada; job continua if:false.
+8. Fazer primeiro deploy TEST supervisionado, confirmar health autenticado,
+   digest/commit e isolamento, comprovar rollback e recuperação. Preservar o
+   backup original e manter retenção destrutiva desabilitada até restauração real.
+
+## Situação atual
+
+- Nenhuma alteração de conta, grupo, UID, dados, SSH, sudo ou contêiner na VPS.
+- Código, testes e relatório preparados para revisão no PR #2; essa publicação
+  não autoriza instalar o bootstrap ou habilitar deploy.
+- Não são necessários mais comandos na VPS para desenvolver os testes e o
+  instalador de preparação. A execução futura do bootstrap terá aprovação própria.
+
+## Ferramentas agora preparadas
+
+[PREPARATION.md](PREPARATION.md) descreve o pacote e instalador que apenas grava
+versão inativa. [SIGNING.md](SIGNING.md) registra a recusa real de atestação para
+este repositório privado pessoal e a alternativa Ed25519 com confiança root
+explícita. Nenhuma chave definitiva, conta, política root ou secret foi configurado.
+A configuração de assinatura pelo proprietário é pré-requisito antes de comprovar
+imagem real e ativar qualquer transporte de deploy.
