@@ -109,3 +109,17 @@ existe secret/variable ou pasta de chave, aborta sem sobrescrever. Se falhar dep
 de algum upload, preserva material/configuração parcial: diagnosticar e retomar
 sem gerar chave diferente. A configuração continua não executada até confirmação
 do proprietário; os testes usam cliente gh falso, OpenSSL real e pastas temporárias.
+
+## Configuração reportada pelo proprietário
+
+O helper executado na VPS retornou NOOX_TEST_SIGNING_CONFIGURED. Fingerprint
+público informado pelo proprietário:
+`587cffc8c9bcd05a68789b825f2bcddfe8694c72ee4f97ca65423e191eef973c`.
+Isso confirma o resultado reportado da configuração; a chave privada não foi
+solicitada nem recebida pelo Codex. A primeira imagem/recibo real ainda precisa
+ser construída na branch test e verificada contra esse pin independente.
+
+O artifact do build assinado inclui também noox-test-image.public.pem. Essa chave
+é pública e não define confiança sozinha: seu fingerprint deve coincidir com o
+pin do proprietário. O runtime continua usando confiança root local, sem aceitar
+uma chave fornecida pelo chamador como novo pin.

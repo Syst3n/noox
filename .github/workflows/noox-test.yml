@@ -112,6 +112,7 @@ jobs:
           path: |
             noox-test-image.json
             noox-test-image.signature.json
+            noox-test-image.public.pem
           if-no-files-found: error
 
   deploy-test:

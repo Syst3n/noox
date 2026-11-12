@@ -1,6 +1,6 @@
 'use strict';
 // CI-only: private key comes from a dedicated Actions secret, never stdout/argv.
-const fs=require('node:fs');
+const fs=require('node:fs'),crypto=require('node:crypto');
 const {request}=require('./executor'),{signImage}=require('./signed-image');
 function main() {
  try {
@@ -14,6 +14,8 @@ function main() {
   const envelope=signImage(req,receipt,process.env.NOOX_SIGNING_PRIVATE_KEY);
   if(envelope.keyId!==process.env.NOOX_SIGNING_PUBLIC_FINGERPRINT)throw Error('SIGNING_FINGERPRINT_MISMATCH');
   fs.writeFileSync('noox-test-image.signature.json',JSON.stringify(envelope,null,2),{flag:'wx',mode:0o600});
+  const publicPem=crypto.createPublicKey(crypto.createPrivateKey(process.env.NOOX_SIGNING_PRIVATE_KEY)).export({type:'spki',format:'pem'});
+  fs.writeFileSync('noox-test-image.public.pem',publicPem,{flag:'wx',mode:0o644});
   console.log('NOOX_TEST_IMAGE_RECORD_SIGNED');
  }catch{console.error('NOOX_TEST_IMAGE_SIGNING_FAILED');process.exitCode=1;}
 }
