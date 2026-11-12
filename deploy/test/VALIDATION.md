@@ -95,5 +95,6 @@ arquivos somente no staging privado. Nenhum acesso SSH/sudo ativo foi instalado.
 13 testes novos usam chave pública descartável e ssh-keygen real para conferir
 o fingerprint; keyscan é substituído por fixtures. Cobrem pin independente,
 endpoint fixo TEST:22, formato estrito, chave divergente/resposta mista e ausência
-de credenciais. Não houve probe de rede real, pois falta o pin local da VPS.
-O workflow dedicado não é iniciado até esse pin ser configurado explicitamente.
+de credenciais. O pin local da VPS foi informado pelo proprietário e fixado em
+ssh-host.json. O resultado real de rede deverá ser conferido no workflow dedicado;
+os testes padrão continuam usando fixtures e não fazem login.

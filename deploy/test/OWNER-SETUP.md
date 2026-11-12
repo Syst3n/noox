@@ -36,6 +36,10 @@ health, restauração dos dados ou execução do novo adaptador de metadados.
   e sudoers.inactive ficaram somente no staging privado.
 - Porta configurada do SSH reportada pelo proprietário: 22. Endereço externo e
   fingerprint público do servidor ainda não foram validados para o transporte.
+- Fingerprint público do host SSH fornecido pelo proprietário a partir da chave
+  pública local da VPS: `SHA256:HLDg33r6E1RTotvaAM8Z7DfNQVy3AhaCvqNeSdH8kUk`
+  (ED25519, 256 bits). Esse pin independente é anterior ao probe do domínio TEST;
+  não é prova de conectividade ou login. Nenhuma chave privada foi recebida.
 
 ## Revisão seguinte: autenticação do runtime
 

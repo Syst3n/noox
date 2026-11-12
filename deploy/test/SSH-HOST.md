@@ -24,9 +24,10 @@ ambiente limpo, sem agente/credenciais, limite de 20 s e 64 KiB. Não faz login 
 executa comando remoto. Recusa chave divergente, alvo/tipo inesperados, blob
 malformado, dados extras, erros e resultados mistos de múltiplos endereços.
 
-A configuração futura `deploy/test/ssh-host.json` deve conter exatamente version,
-host, port e fingerprint. Ainda não foi criada: aguardamos o fingerprint fornecido
-pelo proprietário. O workflow dedicado só dispara por mudança desse arquivo na
+A configuração `deploy/test/ssh-host.json` contém exatamente version,
+host, port e fingerprint. O proprietário forneceu o fingerprint público local
+`SHA256:HLDg33r6E1RTotvaAM8Z7DfNQVy3AhaCvqNeSdH8kUk` (ED25519), usado como pin
+independente antes da observação de rede. O workflow dedicado só dispara por mudança desse arquivo na
 branch `codex/noox-test-ssh-host-probe`; ausência de configuração não é sucesso
 de rede, pois o probe não é iniciado. O contexto CLI é restrito a esse push no
 repositório correto. Não há workflow_dispatch ou mudanças em MAIN para acioná-lo.
@@ -47,5 +48,5 @@ O teste não valida firewall administrativo, conta, sudo, health ou restauraçã
 13 testes locais adicionais passam, incluindo fingerprint comparado com
 ssh-keygen real e chave pública descartável, validação do alvo/pin/blobs, recusa
 de respostas mistas, limites, ambiente sem credenciais e erros sanitizados.
-As respostas keyscan da suíte são fixtures. Nenhuma conexão real foi testada
-por essa suíte; o probe real depende do pin independente pendente.
+As respostas keyscan da suíte são fixtures. A suíte não comprova conexão real;
+o workflow dedicado deverá registrar o resultado da observação do pin informado.
