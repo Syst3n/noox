@@ -69,7 +69,7 @@ inativos e acesso ao mesmo dado sintético por UID 1000 versus o UID novo.
 Não executa sshd nem testa sessão SSH. Não usa a VPS. O fixture exige sinalização
 de runner descartável e ausência da base/home; não deve ser executado na VPS.
 
-Esta revisão ainda precisa passar esse job real no CI. Uma execução aprovada no
-CI não substitui o plan na VPS. Liberar shell, instalar chaves/launchers/sudoers,
+Uma execução aprovada desse job real no CI não substitui o plan na VPS.
+Liberar shell, instalar chaves/launchers/sudoers,
 confirmar host/porta e chave de host, testar SSH real e ativar deploy são etapas
 distintas ainda pendentes. O runtime preparado na VPS continua inativo.

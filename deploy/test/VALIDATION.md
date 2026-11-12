@@ -82,6 +82,8 @@ real para cadastrar secrets, geração de chave definitiva ou Docker na VPS pelo
 28 testes adicionais passam para plan sem escrita, ID livre/grupo exclusivo,
 durabilidade das fases anteriores às mutações, recusa de recursos desconhecidos,
 preservação de falhas parciais, idempotência e invariantes de conta/arquivos.
-O novo job de runner Ubuntu descartável deverá comprovar as ferramentas reais;
+O job real de runner Ubuntu 24.04 descartável passou, conferindo expiração,
+senha bloqueada/nologin, negação explícita de sudo, templates inativos,
+separação de UID e preservação da configuração e entradas antigas;
 [ACCOUNT-PREPARATION.md](ACCOUNT-PREPARATION.md) descreve efeitos e limites.
 Nenhuma conta ou arquivo de acesso dessa preparação foi instalado na VPS.
