@@ -92,9 +92,13 @@ async function prepareAccount({ apply = false, base = BASE, home = HOME, owner =
       const fields = line(text, 7);
       if (fields[0] !== USER && Number(fields[3]) === ledger.gid) fail('ACCOUNT_DISABLED_STATE_CHANGED');
     }
-    if (Number(p[2]) !== ledger.uid || Number(p[3]) !== ledger.gid || Number(g[2]) !== ledger.gid || g[3] !== '' ||
-        p[4] !== 'NOOX_TEST_INACTIVE_' + ledger.id || p[5] !== home || p[6] !== '/usr/sbin/nologin' ||
-        s[0] !== USER || s[1] !== '!' || s[7] !== '1') fail('ACCOUNT_DISABLED_STATE_CHANGED');
+    if (Number(p[2]) !== ledger.uid || Number(p[3]) !== ledger.gid || Number(g[2]) !== ledger.gid ||
+        p[4] !== 'NOOX_TEST_INACTIVE_' + ledger.id || s[0] !== USER) fail('ACCOUNT_DISABLED_STATE_CHANGED');
+    if (g[3] !== '' && g[3] !== USER) fail('ACCOUNT_GROUP_NOT_PRIVATE');
+    if (p[5] !== home) fail('ACCOUNT_HOME_RECORD_CHANGED');
+    if (p[6] !== '/usr/sbin/nologin') fail('ACCOUNT_SHELL_CHANGED');
+    if (s[1] !== '!') fail('ACCOUNT_PASSWORD_NOT_LOCKED');
+    if (s[7] !== '1') fail('ACCOUNT_NOT_EXPIRED');
     trustedDirectory(home, owner, 0o700);
     if (fs.readdirSync(home).length) fail('ACCOUNT_HOME_NOT_EMPTY');
     const directory = path.join(staging, ledger.id);
@@ -181,6 +185,8 @@ if (require.main === module) (async () => {
   const allowed = new Set(['ACCOUNT_ROOT_REQUIRED', 'NODE_22_REQUIRED', 'ACCOUNT_UNSAFE_DIRECTORY', 'ACCOUNT_UNSAFE_FILE',
     'ACCOUNT_ACTIVE_ACCESS_EXISTS', 'ACCOUNT_LOOKUP_FAILED', 'ACCOUNT_COMMAND_FAILED', 'ACCOUNT_INVALID_LEDGER',
     'ACCOUNT_SOCKET_POLICY_FAILED', 'ACCOUNT_DISABLED_STATE_CHANGED', 'ACCOUNT_HOME_NOT_EMPTY',
+    'ACCOUNT_GROUP_NOT_PRIVATE', 'ACCOUNT_HOME_RECORD_CHANGED', 'ACCOUNT_SHELL_CHANGED',
+    'ACCOUNT_PASSWORD_NOT_LOCKED', 'ACCOUNT_NOT_EXPIRED',
     'ACCOUNT_UNEXPECTED_STAGING_FILE', 'ACCOUNT_STAGED_FILE_CHANGED', 'ACCOUNT_SUDO_DENIAL_NOT_PROVED',
     'ACCOUNT_PARTIAL_PREPARATION: preserve evidence; manual review required', 'ACCOUNT_PREEXISTING_RESOURCE',
     'ACCOUNT_NO_FREE_ID', 'ACCOUNT_ID_LOOKUP_MISMATCH', 'DEPLOY_ACCOUNT_NOT_ISOLATED', 'DEPLOY_BUSY',

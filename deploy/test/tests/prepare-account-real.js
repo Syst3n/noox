@@ -6,6 +6,7 @@ const { spawnSync } = require('node:child_process');
 const { prepareAccount } = require('../prepare-account');
 const { BASE: DEFAULT_BASE, HOME: DEFAULT_HOME, USER, ACTIVE_PATHS } = require('../account-layout');
 let phase = 'fixture-gates';
+let fixturePaths;
 
 (async () => {
   assert.equal(process.getuid(), 0);
@@ -18,6 +19,7 @@ let phase = 'fixture-gates';
   // Exercise the unchanged path policy in a canonical root-owned fixture prefix.
   const anchor = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'noox-account-system-')));
   const BASE = path.join(anchor, 'base'), HOME = path.join(anchor, 'home');
+  fixturePaths = { base: BASE, home: HOME };
   const options = { base: BASE, home: HOME };
   const beforePasswd = fs.readFileSync('/etc/passwd', 'utf8'), beforeGroup = fs.readFileSync('/etc/group', 'utf8');
   const optional = file => fs.existsSync(file) ? fs.readFileSync(file) : null;
@@ -75,6 +77,19 @@ let phase = 'fixture-gates';
   // This runner is discarded by Actions. No userdel/groupdel or broad cleanup.
   console.log('NOOX_DISPOSABLE_ACCOUNT_REAL_OK: real Ubuntu account tools, expired/locked/nologin, sudo denied, inactive templates, UID separation, legacy configuration preserved');
 })().catch(error => {
+  if (phase === 'apply' && fixturePaths) {
+    // Safe diagnostics for this disposable account only; never print password fields.
+    const row = db => (spawnSync('/usr/bin/getent', [db, USER], { encoding: 'utf8' }).stdout || '').trimEnd().split(':');
+    const p = row('passwd'), g = row('group'), s = row('shadow');
+    const file = path.join(fixturePaths.base, 'state/account-preparation.json');
+    let ledger; try { ledger = JSON.parse(fs.readFileSync(file)); } catch {}
+    console.error(JSON.stringify({ fixtureOnly: true, uid: p[2], gid: p[3], groupGid: g[2],
+      markerMatches: p[4] === 'NOOX_TEST_INACTIVE_' + ledger?.id,
+      homeMatches: p[5] === fixturePaths.home, shellIsNologin: p[6] === '/usr/sbin/nologin',
+      groupMembersCount: g[3] ? g[3].split(',').length : 0,
+      groupMembersOnlySelf: g[3] ? g[3].split(',').every(name => name === USER) : true,
+      passwordIsSingleLock: s[1] === '!', expirationDay: s[7] && /^\d+$/.test(s[7]) ? s[7] : 'unset' }));
+  }
   const code = /^ACCOUNT_[A-Z_]+$/.test(error?.message) ? error.message : 'FIXTURE_ASSERTION_FAILED';
   console.error('NOOX_DISPOSABLE_ACCOUNT_REAL_FAILED phase=' + phase + ' code=' + code); process.exitCode = 1;
 });

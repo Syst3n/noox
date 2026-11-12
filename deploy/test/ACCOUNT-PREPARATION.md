@@ -48,10 +48,10 @@ inspeção root pelo proprietário; não repetir com outra chave/UID nem apagar 
 
 ## Validação e limites
 
-24 testes novos com NSS/comandos injetados cobrem plan sem escrita, IDs/GIDs
+26 testes novos com NSS/comandos injetados cobrem plan sem escrita, IDs/GIDs
 ocupados ou órfãos, fases antes de groupadd/useradd, falhas parciais,
 idempotência, recursos preexistentes, drift e
-preservação do usuário legado/env. A suíte padrão totaliza 239 casos.
+preservação do usuário legado/env. A suíte padrão totaliza 241 casos.
 
 O job separado `account-preparation` executa o teste real em runner Ubuntu 24.04
 descartável, como root com ambiente limpo e token de repositório não persistido.

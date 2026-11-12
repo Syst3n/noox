@@ -91,6 +91,20 @@ test('orphan primary GID in passwd is never allocated even without a group recor
   assert.equal((await prepareAccount(c.options)).gid, 501);
 }));
 
+test('private group may explicitly list only its own primary user', () => scenario(async c => {
+  await prepareAccount({ ...c.options, apply: true });
+  c.model.groups.get(USER)[3] = USER;
+  assert.equal((await prepareAccount(c.options)).result, 'plan-only');
+  assert.equal((await prepareAccount({ ...c.options, apply: true })).result, 'already-prepared-inactive');
+}));
+
+test('another member of the private group is rejected without resetting the group', () => scenario(async c => {
+  await prepareAccount({ ...c.options, apply: true });
+  c.model.groups.get(USER)[3] = USER + ',nooxdeploy';
+  await assert.rejects(prepareAccount(c.options), /ACCOUNT_GROUP_NOT_PRIVATE/);
+  assert.equal(c.model.groups.get(USER)[3], USER + ',nooxdeploy');
+}));
+
 for (const kind of ['user', 'group', 'home', 'home-symlink', 'active-access', 'writable-base', 'public-state', 'staging-extra', 'NSS-error'])
   test('account preparation refuses preexisting or unsafe resource: ' + kind, () => scenario(async c => {
     if (kind === 'user') c.model.users.set(USER, [USER, 'x', '500', '500', '', c.home, '/usr/sbin/nologin']);
