@@ -22,6 +22,8 @@ test('stage is idempotent and leaves data, env, marker and old wrapper untouched
  assert.equal(fs.statSync(release).mode&0o777,0o700);
  for(const name of FILES)assert.equal(fs.statSync(path.join(release,'runtime',name)).mode&0o777,0o600);
  assert(!fs.existsSync(path.join(cfg.base,'current')));
+ assert.deepEqual(fs.readdirSync(path.join(cfg.base,'github-runtime-empty')),[]);
+ assert.equal(fs.statSync(path.join(cfg.base,'github-runtime-empty')).mode&0o777,0o700);
 }));
 for(const kind of ['checksum','wrong-commit','traversal','duplicate','extra','symlink','hardlink'])test('invalid bundle '+kind+' fails before writes',()=>scenario(async cfg=>{
  const file=path.join(cfg.bundle,'manifest.json'),m=JSON.parse(fs.readFileSync(file));
@@ -33,11 +35,16 @@ for(const kind of ['checksum','wrong-commit','traversal','duplicate','extra','sy
  if(['symlink','hardlink'].includes(kind)){const target=path.join(cfg.bundle,'runtime',FILES[0]);fs.renameSync(target,path.join(cfg.root,'outside'));if(kind==='symlink')fs.symlinkSync(path.join(cfg.root,'outside'),target);else fs.linkSync(path.join(cfg.root,'outside'),target)}
  fs.writeFileSync(file,JSON.stringify(m));await assert.rejects(prepare({...cfg,apply:true}));assert(!fs.existsSync(cfg.base));
 }));
-for(const kind of ['symlink','writable-base','wrong-state-mode','existing-release'])test('refuses unsafe installation target '+kind,()=>scenario(async cfg=>{
+for(const kind of ['symlink','writable-base','wrong-state-mode','existing-release','metadata-config-populated','metadata-config-public'])test('refuses unsafe installation target '+kind,()=>scenario(async cfg=>{
  fs.mkdirSync(cfg.base,{mode:0o755});
  if(kind==='symlink'){fs.renameSync(cfg.base,path.join(cfg.root,'other'));fs.symlinkSync(path.join(cfg.root,'other'),cfg.base)}
  if(kind==='writable-base')fs.chmodSync(cfg.base,0o777);
  if(kind==='wrong-state-mode'){fs.mkdirSync(path.join(cfg.base,'state'),{mode:0o755});fs.chmodSync(path.join(cfg.base,'state'),0o755)}
+ if(kind.startsWith('metadata-config-')){
+  const dir=path.join(cfg.base,'github-runtime-empty');fs.mkdirSync(dir,{mode:0o700});
+  if(kind==='metadata-config-populated')fs.writeFileSync(path.join(dir,'hosts.yml'),'PRESERVE');
+  else fs.chmodSync(dir,0o755);
+ }
  if(kind==='existing-release'){
   await prepare({...cfg,apply:true});fs.appendFileSync(path.join(cfg.base,'runtime-releases',commit,'runtime',FILES[0]),'tamper');
  }

@@ -33,7 +33,9 @@ completo nem a validação da assinatura real descrita em SIGNING.md.
 ## Efeitos exatos do apply
 
 - Cria, se ausentes, base de deploy root 0755, runtime-releases root 0700,
-  state root 0700 e control root 0755. Se caminhos já existem, valida owner,
+  state root 0700, control root 0755 e github-runtime-empty root 0700. Este último
+  precisa estar vazio para impedir herança de credenciais/configuração gh.
+  Se caminhos já existem, valida owner,
   permissões e canonicalização; não corrige permissões existentes automaticamente.
 - Sob flock próprio de preparação, grava arquivos root 0600 em diretório novo,
   faz fsync de arquivos/diretórios e renomeia para

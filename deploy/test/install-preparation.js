@@ -19,13 +19,14 @@ async function prepare({bundle,commit,apply=false,base=BASE,owner=0}) {
  const input=readBundle(bundle,commit,apply?owner:undefined);
  base=path.resolve(base);
  if(exists(base))trusted(base,owner);else trusted(path.dirname(base),owner);
- const releases=path.join(base,'runtime-releases'),state=path.join(base,'state'),control=path.join(base,'control');
- for(const [dir,mode] of [[releases,0o700],[state,0o700],[control,0o755]])if(exists(dir))trusted(dir,owner,mode);
+ const releases=path.join(base,'runtime-releases'),state=path.join(base,'state'),control=path.join(base,'control'),metadataConfig=path.join(base,'github-runtime-empty');
+ for(const [dir,mode] of [[releases,0o700],[state,0o700],[control,0o755],[metadataConfig,0o700]])if(exists(dir))trusted(dir,owner,mode);
+ if(exists(metadataConfig)&&fs.readdirSync(metadataConfig).length)throw Error('UNSAFE_PREPARATION_DIRECTORY');
  const destination=path.join(releases,commit);
  const result={commit,destination,activation:'disabled',accountChanges:false,applicationDataChanges:false};
  if(!apply)return {...result,result:'plan-only'};
  ensure(base,owner,exists(base)?undefined:0o755);
- ensure(releases,owner,0o700);ensure(state,owner,0o700);ensure(control,owner,0o755);
+ ensure(releases,owner,0o700);ensure(state,owner,0o700);ensure(control,owner,0o755);ensure(metadataConfig,owner,0o700);
  return exclusive(releases,owner)(async()=>{
   if(exists(destination)) {
    trusted(destination,owner,0o700);const previous=readBundle(destination,commit,owner);

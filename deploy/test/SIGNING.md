@@ -39,7 +39,11 @@ que hoje não é suportado pelo repositório. Se existe mas é inválida, se o r
 está ausente ou se a assinatura falha, a implantação é recusada. Não há fallback
 após falha nem configuração via env da aplicação.
 
-## Configuração inicial do proprietário — ainda não executada
+## Procedimento de configuração inicial
+
+O proprietário já concluiu a alternativa por terminal VPS descrita adiante.
+O roteiro abaixo permanece como referência para uma instalação nova; não repetir
+geração ou cadastro de chave numa instalação configurada.
 
 1. Em uma máquina confiável sua, com Node 22 e código do commit revisado, executar
    `node deploy/test/create-signing-key.js NOVA_PASTA_PRIVADA`. O diretório precisa
@@ -76,8 +80,10 @@ recusa recibo ausente; o CLI e o job remoto continuam bloqueados independentemen
 Há assinatura/verificação Ed25519 reais em testes, inclusive no caminho CLI de
 CI, com chaves descartáveis geradas durante o ensaio. Há checagem de alteração,
 replay em outro commit/digest/attempt, propósito diferente, troca de chave/pin,
-permissões inseguras e ausência de recibo. Não existe chave definitiva configurada,
-imagem TEST assinada por ela ou validação de ponta a ponta na VPS ainda.
+permissões inseguras e ausência de recibo. A chave definitiva, imagem assinada e
+verificação do recibo na VPS já foram confirmadas pelo proprietário; evidência e
+limites em [OWNER-SETUP.md](OWNER-SETUP.md). Deploy e health dessa imagem continuam
+pendentes; o runtime instalado é uma versão inativa anterior.
 
 A rotação requer nova chave/secret e atualização explícita da confiança root,
 comprovando nova assinatura antes de remover confiança anterior. Não automatizar
@@ -107,8 +113,8 @@ O helper não instala a confiança pública em seu path ativo, não cria contas,
 não muda SSH/sudo, não executa Docker e não habilita workflow de deploy. Se já
 existe secret/variable ou pasta de chave, aborta sem sobrescrever. Se falhar depois
 de algum upload, preserva material/configuração parcial: diagnosticar e retomar
-sem gerar chave diferente. A configuração continua não executada até confirmação
-do proprietário; os testes usam cliente gh falso, OpenSSL real e pastas temporárias.
+sem gerar chave diferente. O proprietário confirmou a configuração; os testes
+do helper usam cliente gh falso, OpenSSL real e pastas temporárias.
 
 ## Configuração reportada pelo proprietário
 
@@ -116,10 +122,22 @@ O helper executado na VPS retornou NOOX_TEST_SIGNING_CONFIGURED. Fingerprint
 público informado pelo proprietário:
 `587cffc8c9bcd05a68789b825f2bcddfe8694c72ee4f97ca65423e191eef973c`.
 Isso confirma o resultado reportado da configuração; a chave privada não foi
-solicitada nem recebida pelo Codex. A primeira imagem/recibo real ainda precisa
-ser construída na branch test e verificada contra esse pin independente.
+solicitada nem recebida pelo Codex. A primeira imagem foi construída em test,
+e o recibo foi verificado contra esse pin independente no sandbox e na VPS.
 
 O artifact do build assinado inclui também noox-test-image.public.pem. Essa chave
 é pública e não define confiança sozinha: seu fingerprint deve coincidir com o
 pin do proprietário. O runtime continua usando confiança root local, sem aceitar
 uma chave fornecida pelo chamador como novo pin.
+
+## Autenticação de leitura do futuro runtime
+
+O método Ed25519 exige cliente de metadados explícito: ausência de cliente não
+usa implicitamente uma sessão gh existente. O runtime monta `github-metadata.js`
+com token fornecido para a operação, binário gh isolado e diretório root vazio.
+Somente duas consultas GET a github.com são permitidas. Não reutiliza o perfil
+administrativo do bootstrap nem herda tokens, debug, configuração Git ou proxy do
+processo controlador. A VPS atual usa conexão pública direta; um proxy futuro
+exigirá configuração explícita revisada, não herança do ambiente do chamador.
+Token temporário com escopo mínimo e transporte por stdin ainda precisam ser
+integrados ao job/entry point; nenhum token novo deve ser cadastrado nesta etapa.

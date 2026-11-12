@@ -1,6 +1,7 @@
 'use strict';
 const crypto=require('node:crypto');
-const {request}=require('./executor'),{validateRun,command}=require('./provenance');
+const {request}=require('./executor'),{validateRun}=require('./provenance');
+const {GH_BINARY}=require('./github-metadata');
 const REPO='Syst3n/noox',WORKFLOW='.github/workflows/noox-test.yml';
 function payload(req,receipt) {
  if(req.image!==request(req.sha,req.digest).image||typeof receipt?.runId!=='string'||!/^\d{1,20}$/.test(receipt.runId)||receipt.runId.startsWith('0')||
@@ -36,11 +37,12 @@ function verifyImageSignature(envelope,publicPem,fingerprint,req,receipt) {
   return JSON.parse(expected);
  }catch{throw Error('IMAGE_SIGNATURE_REJECTED');}
 }
-function signedVerifier(receipt,envelope,publicPem,fingerprint,runCommand=command) {
+function signedVerifier(receipt,envelope,publicPem,fingerprint,runCommand) {
  return async req=>{
   verifyImageSignature(envelope,publicPem,fingerprint,req,receipt);
-  const head=await runCommand('/usr/bin/gh',['api',`repos/${REPO}/branches/test`]);
-  const run=await runCommand('/usr/bin/gh',['api',`repos/${REPO}/actions/runs/${receipt.runId}`]);
+  if(typeof runCommand!=='function')throw Error('CI_METADATA_CLIENT_REQUIRED');
+  const head=await runCommand(GH_BINARY,['api',`repos/${REPO}/branches/test`]);
+  const run=await runCommand(GH_BINARY,['api',`repos/${REPO}/actions/runs/${receipt.runId}`]);
   validateRun(req,receipt,head,run);
  };
 }

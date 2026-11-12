@@ -1,6 +1,7 @@
 # Validação desta entrega
 
-- 155 testes da suíte padrão validados localmente em Node 22.23.4; CI deve confirmar a execução conjunta.
+- 183 testes da suíte padrão validados localmente em Node 22.23.5 nesta revisão;
+  CI deve confirmar a execução conjunta. A versão anterior passou 165 testes no CI.
 - 23 cenários de transação Docker passaram em Node 22, além do ensaio separado
   de HTTP/guard em contêiner descartável. Nenhum ensaio executa na VPS.
 - HTTP local real: 401/200, persistência do modo finish, bloqueio de mutações e
@@ -36,13 +37,25 @@ passaram. O relatório está em legacy/REVIEW.md; scripts integrais permanecem
 apenas locais. Mount, sudo, permissões e UID/GID foram fornecidos por consultas
 limitadas executadas pelo proprietário. Codex não conectou à VPS.
 
-## Ainda não validado/configurado
+## Preparação e recibo real confirmados
 
-Não há chave definitiva do projeto, secret de assinatura, confiança pública na
-VPS, recibo de imagem TEST real validado, apply root na VPS ou transporte remoto
-ativado. Também não houve build completo Noox/FFmpeg nesse sandbox nem streaming.
-Nenhuma conta, UID/GID, dado, SSH, sudo ou contêiner da VPS foi alterado.
+O proprietário confirmou chave/Secret dedicados, confiança pública root, Node 22
+isolado, instalação inativa do runtime anterior e assinatura do recibo real na
+VPS. O CI construiu/publicou a imagem Noox/FFmpeg real e manteve o job de deploy
+ignorado. Commit, digest, run e limites constam em [OWNER-SETUP.md](OWNER-SETUP.md).
+Nenhuma conta, UID/GID, dado, SSH, sudo ou contêiner da VPS foi alterado por esses
+procedimentos. Não houve streaming ou deploy/health da imagem nova na VPS.
 CLI/wrapper/job remoto permanecem bloqueados; não se declara automação completa.
+
+## Novo cliente de metadados — ainda não instalado na VPS
+
+Testes com subprocesso real e fixtures cobrem credencial explícita, ambiente
+isolado, ausência de token em argv, GET restrito ao HEAD de test e ao run indicado,
+limites/timeout configurados, permissão/owner/symlink/hardlink, configuração vazia,
+JSON inválido e ocultação de erros/stderr que contêm token descartável. A assinatura
+real é validada antes de invocar o cliente. Nenhum token real foi usado nesses
+testes, e a consulta real do procedimento anterior não exercitou esse novo cliente.
+O escopo e a expiração do futuro token dependem do job de CI, ainda não implementado.
 
 ## Helper de configuração inicial por terminal VPS
 
