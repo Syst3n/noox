@@ -43,15 +43,23 @@ if(s.sudoAllowed){console.log('(ALL) ALL');process.exit(0)}
 console.log('User nooxdeploy-ci is not allowed to run sudo on fixture.');process.exit(0);
 `);
   const gh = path.join(base, 'tools/gh-2.103.3/bin/gh');
+  const helpConfig = path.join(root, 'gh-help-empty'); fs.mkdirSync(helpConfig, { mode: 0o700 });
   fs.writeFileSync(gh, '#!' + process.execPath + '\n' + read + `
+// Parse every invocation with the installed real CLI, offline and without credentials.
+const {spawnSync}=require('node:child_process');
+const parsed=spawnSync('/usr/bin/gh',[...a,'--help'],{stdio:'ignore',env:{PATH:'/usr/bin:/bin',GH_CONFIG_DIR:${JSON.stringify(helpConfig)}}});
+if(parsed.error||parsed.status!==0)process.exit(95);
 for(const key of ['GH_TOKEN','GITHUB_TOKEN','GH_DEBUG','NODE_OPTIONS','NODE_PATH','SSH_AUTH_SOCK','HTTP_PROXY','HTTPS_PROXY'])if(process.env[key])process.exit(92);
 if(process.env.GH_CONFIG_DIR!==${JSON.stringify(path.join(base, 'github-bootstrap-auth'))})process.exit(93);
-if(a[0]==='api'){console.log(a[1]==='user'?s.login:String(s.admin));process.exit(0)}
-if(a[a.indexOf('--repo')+1]!=='Syst3n/noox')process.exit(94);
-if(a[1]==='list'){
- if(a[a.indexOf('--limit')+1]!=='1000')process.exit(95);
- console.log(a[0]==='secret'?(s.existingSecret?'NOOX_TEST_CI_SSH_PRIVATE_KEY':''):(s.existingVariable?'NOOX_TEST_CI_SSH_PUBLIC_FINGERPRINT':''));process.exit(0);
+if(a[0]==='api'){
+ if(a[1]==='user'){console.log(s.login);process.exit(0)}
+ if(a[1]==='repos/Syst3n/noox'){console.log(String(s.admin));process.exit(0)}
+ const kind=a[1]==='repos/Syst3n/noox/actions/secrets?per_page=100'?'secret':a[1]==='repos/Syst3n/noox/actions/variables?per_page=100'?'variable':null;
+ if(!kind||!a.includes('--paginate'))process.exit(94);
+ if(s.lookupFailure===kind){console.error('PRIVATE_FIXTURE_DO_NOT_LOG');process.exit(1)}
+ console.log(kind==='secret'?(s.existingSecret?'NOOX_TEST_CI_SSH_PRIVATE_KEY':''):(s.existingVariable?'NOOX_TEST_CI_SSH_PUBLIC_FINGERPRINT':''));process.exit(0);
 }
+if(a[a.indexOf('--repo')+1]!=='Syst3n/noox')process.exit(94);
 if(s.failAt===a[0]){console.error('PRIVATE_FIXTURE_DO_NOT_LOG');process.exit(1)}
 s.operations.push(a);
 if(a[0]==='secret'){
@@ -119,6 +127,15 @@ for (const [name, options] of [['wrong GitHub account', { login: 'other' }], ['n
   ['partial account ledger', { ledgerPhase: 'account-created' }], ['sudo allowed', { sudoAllowed: true }]])
   test('SSH client setup refuses ' + name + ' before generating material', () => scenario(options, c => {
     const r = run(c, '--apply'); assert.notEqual(r.status, 0);
+    assert(!fs.existsSync(path.join(c.base, 'ssh-client-bootstrap')));
+    assert.deepEqual(JSON.parse(fs.readFileSync(c.fixture)).operations, []);
+  }));
+
+for (const stage of ['secret', 'variable'])
+  test('SSH client metadata lookup failure refuses before key generation: ' + stage, () => scenario({ lookupFailure: stage }, c => {
+    const r = run(c, '--apply'); assert.notEqual(r.status, 0);
+    assert.match(r.stderr, new RegExp('SSH_CLIENT_' + stage.toUpperCase() + '_LOOKUP_FAILED'));
+    assert(!r.stderr.includes('PRIVATE_FIXTURE_DO_NOT_LOG'));
     assert(!fs.existsSync(path.join(c.base, 'ssh-client-bootstrap')));
     assert.deepEqual(JSON.parse(fs.readFileSync(c.fixture)).operations, []);
   }));

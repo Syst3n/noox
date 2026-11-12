@@ -17,6 +17,9 @@ grupo único, GID diferente do socket e negação explícita de sudo. Recusa pat
 acesso ativos. Confere o fingerprint da chave pública local do host contra o pin
 independente; não lê sua chave privada. Confirma conta GitHub Syst3n/admin do repo
 fixo e ausência do Secret/Variable novos, incluindo paginação de nomes.
+As consultas usam `gh api --paginate` nos endpoints Actions do repositório,
+com saída filtrada por nome. Não usam `--limit`, opção inexistente nos comandos
+`gh secret list` e `gh variable list`.
 
 Não gera chave, grava arquivo, instala autorização ou altera o GitHub. Falha em
 qualquer pré-condição recusa a operação antes de gerar material.
@@ -60,8 +63,11 @@ somente os passos faltantes sob revisão. Não existe remoção automática de c
 A pasta privada permanece sob controle do proprietário até decidir backup/remoção
 após completar o bootstrap. Não enviar privada/token ao chat ou ao PR.
 
-15 testes adicionais usam chave pública de host descartável, ssh-keygen real para
-o cliente e gh/NSS/sudo de fixture. Cobrem check sem escrita, ambiente isolado,
+17 testes adicionais usam chave pública de host descartável, ssh-keygen real para
+o cliente e respostas gh/NSS/sudo de fixture. Cada chamada gh também passa pelo
+parser do CLI instalado com `--help`, offline e sem autenticação, para detectar
+opções incompatíveis. Cobrem check sem escrita, ambiente isolado,
 identidade/host/ledger/configuração inválidos, permissões/symlink, geração nova,
-correspondência independente privada/pública e falhas de upload sem vazamento.
+correspondência independente privada/pública, recusa de falhas nas consultas
+antes da geração e falhas de upload sem vazamento.
 Nenhum upload real de Secret ou geração de chave definitiva ocorreu nesses testes.

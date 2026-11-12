@@ -93,9 +93,9 @@ login=$(gh_owner api user --jq .login 2>/dev/null) || fail 'SSH_CLIENT_GITHUB_AU
 [[ "$login" == Syst3n ]] || fail 'SSH_CLIENT_GITHUB_WRONG_ACCOUNT'
 admin=$(gh_owner api repos/Syst3n/noox --jq .permissions.admin 2>/dev/null) || fail 'SSH_CLIENT_GITHUB_REPO_FAILED'
 [[ "$admin" == true ]] || fail 'SSH_CLIENT_GITHUB_ADMIN_REQUIRED'
-existing_secret=$(gh_owner secret list --repo Syst3n/noox --limit 1000 --json name --jq '.[] | select(.name=="NOOX_TEST_CI_SSH_PRIVATE_KEY") | .name' 2>/dev/null) || fail 'SSH_CLIENT_SECRET_LOOKUP_FAILED'
+existing_secret=$(gh_owner api 'repos/Syst3n/noox/actions/secrets?per_page=100' --paginate --jq '.secrets[] | select(.name=="NOOX_TEST_CI_SSH_PRIVATE_KEY") | .name' 2>/dev/null) || fail 'SSH_CLIENT_SECRET_LOOKUP_FAILED'
 [[ -z "$existing_secret" ]] || fail 'SSH_CLIENT_SECRET_ALREADY_EXISTS'
-existing_variable=$(gh_owner variable list --repo Syst3n/noox --limit 1000 --json name --jq '.[] | select(.name=="NOOX_TEST_CI_SSH_PUBLIC_FINGERPRINT") | .name' 2>/dev/null) || fail 'SSH_CLIENT_VARIABLE_LOOKUP_FAILED'
+existing_variable=$(gh_owner api 'repos/Syst3n/noox/actions/variables?per_page=100' --paginate --jq '.variables[] | select(.name=="NOOX_TEST_CI_SSH_PUBLIC_FINGERPRINT") | .name' 2>/dev/null) || fail 'SSH_CLIENT_VARIABLE_LOOKUP_FAILED'
 [[ -z "$existing_variable" ]] || fail 'SSH_CLIENT_VARIABLE_ALREADY_EXISTS'
 if [[ "$1" == --check ]]; then
  printf '%s\n' 'NOOX_TEST_CI_SSH_KEY_CHECK_OK: account inactive, host pin matches, new GitHub configuration only'

@@ -1,7 +1,7 @@
 # Validação desta entrega
 
-- 271 testes da suíte padrão validados localmente em Node 22.23.5 nesta revisão;
-  CI deve confirmar a execução conjunta. A versão anterior passou 256 testes no CI.
+- 273 testes da suíte padrão validados localmente em Node 22.23.5 nesta revisão;
+  CI deve confirmar a execução conjunta. A versão anterior passou 271 testes no CI.
 - A versão anterior passou 24 cenários de transação Docker em Node 22, incluindo
   assinatura inválida diante de journal pendente sem disparar recuperação.
   O CI executará a suíte completa, além do ensaio separado
@@ -103,9 +103,14 @@ continuam usando fixtures e não fazem login.
 
 ## Preparação de chave nova do cliente CI
 
-15 testes adicionais passam para geração real descartável Ed25519, envio stdin
-para cliente gh falso, identidade/host/ledger/configuração recusados, ambiente
+17 testes adicionais passam para geração real descartável Ed25519, envio stdin
+para cliente gh falso com argumentos validados pelo parser real offline,
+identidade/host/ledger/configuração recusados, ambiente
 limpo, permissões, não sobrescrita e falha parcial preservada sem logging privado.
-O helper ainda não foi executado na VPS; não houve cadastro real de seu Secret
-nem instalação de authorized_keys ou abertura de acesso. [SSH-CLIENT-KEY.md](SSH-CLIENT-KEY.md)
+A primeira execução na VPS validou o checksum e recusou a consulta de nomes antes
+de gerar material: a revisão anterior usava `--limit`, que o CLI não aceita.
+Esta revisão usa endpoints REST paginados e testa falhas de ambas as consultas
+antes da geração. O proprietário ainda precisa executar o helper corrigido;
+não há confirmação de cadastro real de seu Secret nem instalação de
+authorized_keys ou abertura de acesso. [SSH-CLIENT-KEY.md](SSH-CLIENT-KEY.md)
 descreve efeitos e limites. Chaves de teste não autorizam acesso a serviço algum.
