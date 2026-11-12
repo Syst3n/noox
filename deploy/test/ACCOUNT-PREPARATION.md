@@ -9,8 +9,8 @@ Requer Node 22, estado root 0700 já preparado e ferramentas padrão Ubuntu.
 ## Efeitos exatos do apply
 
 - Sob o flock do estado, grava um ledger root 0600 com intent durável antes das
-  alterações de conta. As fases files-staged, group-created, account-created e
-  ready são gravadas por rename/fsync. Nome da conta e todos os paths são fixos.
+  alterações de conta. As fases files-staged, group-created, account-created,
+  account-expired e ready são gravadas por rename/fsync. Nome da conta e todos os paths são fixos.
 - Prepara três arquivos root 0600 em `transport-staging/<id>` root 0700 na base
   `/opt/noox-test-deploy`: forced command que recusa execução, launcher root que
   recusa execução e `sudoers.inactive`. Nenhum arquivo é copiado para /etc ou
@@ -21,7 +21,9 @@ Requer Node 22, estado root 0700 já preparado e ferramentas padrão Ubuntu.
   O UID/GID 1000 da aplicação e de `nooxdeploy` não é modificado.
 - A conta recebe senha `!` bloqueada, expiração em 1970-01-02, shell
   `/usr/sbin/nologin`, nenhum grupo suplementar e GECOS com ID da preparação.
-  Não aloca subuids/subgids nem cria home pelo useradd.
+  Não aloca subuids/subgids nem cria home pelo useradd. A expiração é aplicada
+  por usermod exclusivamente na conta que a transação acabou de criar; useradd
+  de conta de sistema pode omitir campos de aging. Expiração ausente é recusada.
 - Cria `/var/lib/nooxdeploy-ci` vazio, root:root 0700. Não instala `.ssh`, chave
   pública, chave privada ou perfil de shell. Confere identidade, expiração,
   bloqueio, grupo exclusivo, arquivos e negação explícita de `sudo -l -U` antes
@@ -48,17 +50,17 @@ inspeção root pelo proprietário; não repetir com outra chave/UID nem apagar 
 
 ## Validação e limites
 
-26 testes novos com NSS/comandos injetados cobrem plan sem escrita, IDs/GIDs
+27 testes novos com NSS/comandos injetados cobrem plan sem escrita, IDs/GIDs
 ocupados ou órfãos, fases antes de groupadd/useradd, falhas parciais,
 idempotência, recursos preexistentes, drift e
-preservação do usuário legado/env. A suíte padrão totaliza 241 casos.
+preservação do usuário legado/env. A suíte padrão totaliza 242 casos.
 
 O job separado `account-preparation` executa o teste real em runner Ubuntu 24.04
 descartável, como root com ambiente limpo e token de repositório não persistido.
 Usa base/home de fixture root próprios, pois os diretórios globais do runner não
 necessariamente têm a política de ownership da VPS. A validação de diretórios
 permanece a mesma; os paths fixos da VPS ainda exigem plan próprio. Exercita
-getent/groupadd/useradd/id/visudo/sudo reais, confere conta expirada e
+getent/groupadd/useradd/usermod/id/visudo/sudo reais, confere conta expirada e
 bloqueada, preservação das entradas antigas e configurações globais, scripts
 inativos e acesso ao mesmo dado sintético por UID 1000 versus o UID novo.
 Não executa sshd nem testa sessão SSH. Não usa a VPS. O fixture exige sinalização

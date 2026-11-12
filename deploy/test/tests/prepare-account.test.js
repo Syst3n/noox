@@ -27,7 +27,7 @@ async function scenario(fn) {
     if (binary === '/usr/bin/id') return ok(groups.get(USER)[2] + '\n');
     if (binary === '/usr/bin/sudo') return model.sudoAllowed ? ok('(ALL) ALL\n') :
       { status: 1, stdout: 'User nooxdeploy-ci is not allowed to run sudo on fixture.\n', stderr: '' };
-    if (!['/usr/sbin/groupadd', '/usr/sbin/useradd'].includes(binary)) throw Error('UNEXPECTED_COMMAND');
+    if (!['/usr/sbin/groupadd', '/usr/sbin/useradd', '/usr/sbin/usermod'].includes(binary)) throw Error('UNEXPECTED_COMMAND');
     if (model.fail === binary) return { status: 1, stdout: '', stderr: 'DISPOSABLE_PRIVATE_ERROR' };
     const ledger = JSON.parse(fs.readFileSync(path.join(base, 'state/account-preparation.json')));
     mutations.push(binary);
@@ -35,12 +35,16 @@ async function scenario(fn) {
     const value = flag => args[args.indexOf(flag) + 1];
     if (binary.endsWith('groupadd')) {
       assert.equal(ledger.phase, 'files-staged'); groups.set(USER, [USER, 'x', value('--gid'), '']);
-    } else {
+    } else if (binary.endsWith('useradd')) {
       assert.equal(ledger.phase, 'group-created');
       for (const flag of ['--system', '--no-user-group', '--no-create-home', '--no-log-init']) assert(args.includes(flag));
-      assert.equal(value('--password'), '!'); assert.equal(value('--expiredate'), '1970-01-02'); assert.equal(value('--groups'), '');
+      assert.equal(value('--password'), '!'); assert(!args.includes('--expiredate')); assert.equal(value('--groups'), '');
       users.set(USER, [USER, 'x', value('--uid'), value('--gid'), value('--comment'), value('--home-dir'), value('--shell')]);
-      shadows.set(USER, [USER, '!', '20000', '', '', '', '', '1', '']);
+      shadows.set(USER, [USER, '!', '20000', '', '', '', '', '', '']);
+    } else {
+      assert.equal(ledger.phase, 'account-created');
+      assert.deepEqual(args, ['--expiredate', '1970-01-02', USER]);
+      shadows.get(USER)[7] = '1';
     }
     return ok('');
   };
@@ -74,7 +78,7 @@ test('account apply is inactive and idempotent, with durable phases and untouche
   }
   assert.equal((await prepareAccount({ ...c.options, apply: true })).result, 'already-prepared-inactive');
   assert.equal((await prepareAccount(c.options)).result, 'plan-only'); assert(fs.readFileSync(file).equals(before));
-  assert.deepEqual(c.model.mutations, ['/usr/sbin/groupadd', '/usr/sbin/useradd']);
+  assert.deepEqual(c.model.mutations, ['/usr/sbin/groupadd', '/usr/sbin/useradd', '/usr/sbin/usermod']);
   assert.deepEqual(c.model.users.get('nooxdeploy'), legacy);
   assert.equal(fs.readFileSync(path.join(c.base, 'test.env'), 'utf8'), 'PRESERVE_ENV');
 }));
@@ -120,7 +124,7 @@ for (const kind of ['user', 'group', 'home', 'home-symlink', 'active-access', 'w
     assert(!fs.existsSync(path.join(c.base, 'state/account-preparation.json')));
   }));
 
-for (const binary of ['/usr/sbin/groupadd', '/usr/sbin/useradd'])
+for (const binary of ['/usr/sbin/groupadd', '/usr/sbin/useradd', '/usr/sbin/usermod'])
   test('partial ' + binary + ' failure preserves ledger and does not adopt or delete on retry', () => scenario(async c => {
     c.model.fail = binary;
     await assert.rejects(prepareAccount({ ...c.options, apply: true }), /ACCOUNT_COMMAND_FAILED/);
@@ -131,6 +135,11 @@ for (const binary of ['/usr/sbin/groupadd', '/usr/sbin/useradd'])
     assert(fs.readFileSync(file).equals(bytes)); assert.deepEqual(c.model.mutations, before);
     assert(!fs.existsSync(c.home));
     if (binary.endsWith('useradd')) assert(c.model.groups.has(USER));
+    if (binary.endsWith('usermod')) {
+      assert(c.model.users.has(USER)); assert.equal(c.model.shadows.get(USER)[1], '!');
+      assert.equal(c.model.users.get(USER)[6], '/usr/sbin/nologin');
+      assert.equal(c.model.shadows.get(USER)[7], '');
+    }
   }));
 
 for (const kind of ['sudo-granted', 'expired-changed', 'password-changed', 'shell-changed', 'extra-group', 'shared-primary-group', 'staged-modified', 'home-populated', 'ledger-malformed'])

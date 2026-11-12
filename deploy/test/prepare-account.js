@@ -46,7 +46,7 @@ function validateLedger(value) {
   if (!value || Object.keys(value).sort().join(',') !== 'gid,id,phase,uid,version' || value.version !== 1 ||
       typeof value.id !== 'string' || !/^[a-f0-9]{32}$/.test(value.id) ||
       !Number.isSafeInteger(value.uid) || value.uid < 500 || value.uid > 999 || value.gid !== value.uid ||
-      !['intent', 'files-staged', 'group-created', 'account-created', 'ready'].includes(value.phase))
+      !['intent', 'files-staged', 'group-created', 'account-created', 'account-expired', 'ready'].includes(value.phase))
     fail('ACCOUNT_INVALID_LEDGER');
   return value;
 }
@@ -166,9 +166,13 @@ async function prepareAccount({ apply = false, base = BASE, home = HOME, owner =
     ledger.phase = 'group-created'; save();
     run('/usr/sbin/useradd', ['--system', '--uid', String(ledger.uid), '--gid', String(ledger.gid),
       '--no-user-group', '--groups', '', '--no-create-home', '--home-dir', home,
-      '--shell', '/usr/sbin/nologin', '--password', '!', '--expiredate', '1970-01-02',
+      '--shell', '/usr/sbin/nologin', '--password', '!',
       '--comment', 'NOOX_TEST_INACTIVE_' + ledger.id, '--no-log-init', USER]);
     ledger.phase = 'account-created'; save();
+    // System-account creation can omit aging fields despite useradd --expiredate.
+    // Expire only the account created by this transaction, then verify shadow.
+    run('/usr/sbin/usermod', ['--expiredate', '1970-01-02', USER]);
+    ledger.phase = 'account-expired'; save();
     fs.mkdirSync(home, { mode: 0o700 }); fs.chmodSync(home, 0o700); syncDir(path.dirname(home));
     inspectReady(ledger);
     ledger.phase = 'ready'; save();
