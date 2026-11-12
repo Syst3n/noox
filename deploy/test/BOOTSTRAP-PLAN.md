@@ -1,6 +1,8 @@
 # Plano de separação de identidades e bootstrap
 
-Documento preparado para revisão; nenhuma etapa deste plano foi executada na VPS.
+Documento do bootstrap de transporte, ainda não ativado. A preparação de assinatura,
+ferramentas isoladas e runtime inativo já foi executada pelo proprietário;
+[OWNER-SETUP.md](OWNER-SETUP.md) registra a evidência atual.
 A publicação deste plano e do relatório no PR privado foi autorizada pelo proprietário. Não constitui instrução para ativar sudo.
 
 ## Decisão: preservar o UID/GID dos dados
@@ -60,8 +62,9 @@ continuam bloqueados.
 ## Situação atual
 
 - Nenhuma alteração de conta, grupo, UID, dados, SSH, sudo ou contêiner na VPS.
-- Código, testes e relatório preparados para revisão no PR #2; essa publicação
-  não autoriza instalar o bootstrap ou habilitar deploy.
+- PR #2 integrado somente em test. Proprietário concluiu a preparação inativa e
+  a assinatura do recibo real. Transporte/entry point continuam pendentes;
+  a preparação não habilita deploy.
 - Não são necessários mais comandos na VPS para desenvolver os testes e o
   instalador de preparação. A execução futura do bootstrap terá aprovação própria.
 
@@ -70,6 +73,7 @@ continuam bloqueados.
 [PREPARATION.md](PREPARATION.md) descreve o pacote e instalador que apenas grava
 versão inativa. [SIGNING.md](SIGNING.md) registra a recusa real de atestação para
 este repositório privado pessoal e a alternativa Ed25519 com confiança root
-explícita. Nenhuma chave definitiva, conta, política root ou secret foi configurado.
-A configuração de assinatura pelo proprietário é pré-requisito antes de comprovar
-imagem real e ativar qualquer transporte de deploy.
+explícita. Chave dedicada, política root e Secret já foram configurados pelo
+proprietário; o recibo da imagem real foi validado na VPS. Conta nova e transporte
+continuam pendentes. O novo adaptador de leitura de metadados requer token
+temporário explícito do futuro CI e não usa a autenticação administrativa inicial.

@@ -1,0 +1,62 @@
+# Preparação confirmada pelo proprietário
+
+O proprietário executou os procedimentos abaixo no terminal da VPS. Codex não
+tem sessão remota e não recebeu chaves privadas nem tokens. Esta evidência se
+refere à preparação inativa e à assinatura do recibo; não comprova deploy,
+health, restauração dos dados ou execução do novo adaptador de metadados.
+
+- GitHub CLI 2.103.3 instalado em `tools/gh-2.103.3/bin/gh`, sob
+  `/opt/noox-test-deploy`, com checksum oficial conferido.
+- Chave Ed25519 nova cadastrada no Secret dedicado do TEST. Confiança pública
+  instalada em `signing-public.pem` e `signature-policy.json` nessa base.
+- Fingerprint público independente:
+  `587cffc8c9bcd05a68789b825f2bcddfe8694c72ee4f97ca65423e191eef973c`.
+- Node 22.23.5 instalado em `tools/node-v22.23.5-linux-<arch>/bin/node`, com
+  checksum oficial conferido. Node 18.19.1 do sistema foi preservado.
+- Runtime do commit `4143581d3e23be60f85b8bd1235840e805666a06` preparado em
+  `runtime-releases/<commit>`. Instalador retornou `plan-only` e `staged-only`,
+  ambos com `activation: disabled`, sem alterações de conta ou dados da aplicação.
+- Verificação na VPS retornou `NOOX_TEST_SIGNATURE_VERIFIED`, para commit
+  `1ff5ed3daccfb10fead6633ffa89793b3261654c` e imagem
+  `ghcr.io/syst3n/noox-test@sha256:1b075a0f4d478550915ae41edf83af5c09e59a6a942a32bc13ccdcb15de6f91c`.
+  O procedimento conferiu os hashes dos módulos instalados, a política local,
+  a assinatura e snapshots recém-consultados do HEAD/run do GitHub, usando o
+  cliente gh isolado e a sessão administrativa do bootstrap para essa consulta
+  inicial supervisionada. A chave pública do artifact não definiu confiança.
+- Run real de build/publicação: `43128134452`, tentativa 1, sucesso. O job
+  `deploy-test` foi ignorado. Não houve pull/health da nova imagem na VPS por
+  esse procedimento de assinatura.
+
+## Revisão seguinte: autenticação do runtime
+
+O runtime instalado acima é uma versão anterior e permanece inativo. O novo
+`github-metadata.js` usa o gh isolado com apenas duas consultas GET permitidas:
+HEAD de `test` e o run declarado no recibo. O runtime exige `metadataToken`
+explícito, destinado a um futuro token temporário do job de CI. Não busca token
+no ambiente do controlador, em arquivo ou no perfil `github-bootstrap-auth`.
+
+O processo gh recebe ambiente montado do zero, token somente no ambiente filho,
+host fixo e diretório `github-runtime-empty` root 0700, que precisa estar vazio.
+Não há login, escrita de credenciais, argumento contendo token ou extensão gh.
+Falhas de processo/JSON não repassam stderr, stdout nem mensagem original.
+Ancestrais, binário e configuração são conferidos antes de cada consulta.
+
+O formato de um token não prova escopo nem validade temporal. O futuro workflow
+deve fornecer token efêmero com `contents: read` e `actions: read` em job próprio.
+Transporte desse token por stdin, entry point privilegiado e permissões do job
+ainda precisam de implementação/revisão. Não enviar token por chat ou argv.
+As permissões/owner do binário gh instalado ainda devem ser conferidas antes de
+usar o novo adaptador na VPS; instalação via tar pode preservar owner do arquivo.
+O adaptador recusa um binário que não seja root-owned e protegido contra escrita.
+
+Esta revisão acrescenta um décimo módulo ao pacote e o diretório vazio ao
+instalador. Não modifica a versão já preparada, não seleciona runtime ativo e
+não habilita CLI, wrapper, SSH, sudo, conta, job remoto ou contêiner.
+
+## Pendências de ativação
+
+Conta `nooxdeploy-ci` com identidade distinta de UID/GID 1000, transporte restrito,
+credenciais temporárias, verificação de host, entry point auditado e permissões
+exatas permanecem pendentes. A primeira migração do TEST legado ainda exige
+janela sem live, snapshot dos dados e restauração comprovada. Manter o MAIN,
+dados/UID/GID existentes e backups originais preservados.

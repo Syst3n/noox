@@ -130,8 +130,11 @@ A instalação futura deve provisionar `/opt/noox-test-deploy/state` root:root 0
 root-owned e sem escrita por grupo/outros. `state` mantém o journal e o lockfile.
 Não remover o lockfile entre execuções. O marker usa 0644 e o mount é somente
 leitura. Binaries Docker/gh/flock também precisam ser root-owned e auditados.
-O adaptador usa `/usr/bin/docker` e `/usr/bin/gh`; confirme esses caminhos na VPS.
-No método Ed25519 o gh só precisa consultar API; não depende do subcomando attestation.
+O adaptador usa `/usr/bin/docker` e o gh isolado em
+`/opt/noox-test-deploy/tools/gh-2.103.3/bin/gh`. O runtime exige token de metadados
+explícito e usa configuração vazia separada do login administrativo do bootstrap.
+No método Ed25519 só permite GET do HEAD de test e do run do recibo; não depende
+do subcomando attestation. Estado confirmado e limites em [OWNER-SETUP.md](OWNER-SETUP.md).
 
 `provenance.js` delega a validação criptográfica ao `gh attestation verify` com
 identidade exata do workflow/ref, issuer GitHub, source/signature SHA, digest e

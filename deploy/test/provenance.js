@@ -1,6 +1,7 @@
 'use strict';
 const { execFile } = require('node:child_process');
 const { request } = require('./executor');
+const { GH_BINARY } = require('./github-metadata');
 const REPO='Syst3n/noox';
 const WORKFLOW='.github/workflows/noox-test.yml';
 const PREDICATE='https://slsa.dev/provenance/v1';
@@ -38,11 +39,11 @@ function verifier(receipt,runCommand=command) {
   return async req=>{
     request(req.sha,req.digest);
     if(req.image!==request(req.sha,req.digest).image)throw Error('INVALID_IMAGE');
-    const head=await runCommand('/usr/bin/gh',['api',`repos/${REPO}/branches/test`]);
-    const run=await runCommand('/usr/bin/gh',['api',`repos/${REPO}/actions/runs/${receipt.runId}`]);
+    const head=await runCommand(GH_BINARY,['api',`repos/${REPO}/branches/test`]);
+    const run=await runCommand(GH_BINARY,['api',`repos/${REPO}/actions/runs/${receipt.runId}`]);
     // gh verifies Sigstore signature, issuer, subject digest, exact certificate
     // identity, source ref/SHA, signer SHA, and GitHub-hosted runner policy.
-    const verified=await runCommand('/usr/bin/gh',['attestation','verify',`oci://${req.image}`,
+    const verified=await runCommand(GH_BINARY,['attestation','verify',`oci://${req.image}`,
       '--repo',REPO,'--cert-identity',`https://github.com/${REPO}/${WORKFLOW}@refs/heads/test`,
       '--cert-oidc-issuer','https://token.actions.githubusercontent.com',
       '--source-ref','refs/heads/test','--source-digest',req.sha,'--signer-digest',req.sha,
