@@ -212,8 +212,10 @@ A identidade numérica compartilhada foi confirmada. O plano está em
 da conta dedicada proposta `nooxdeploy-ci`, com grupo privado, sem UID/GID 1000,
 sem grupos suplementares e sem GID do socket Docker. O runtime faz essa leitura
 antes de montar o adaptador; conta ausente ou configuração inadequada aborta.
-Não há useradd/usermod/chown nem alteração SSH/sudo em qualquer módulo. Não usar
-a conta atual como transporte novo e não mudar os IDs dos dados.
+Os módulos do runtime não criam contas ou regras SSH/sudo. O helper root separado
+[prepare-account.js](prepare-account.js), descrito em [ACCOUNT-PREPARATION.md](ACCOUNT-PREPARATION.md),
+propõe plan sem escrita e apply de conta expirada/bloqueada com arquivos privados
+inativos. Não usar a conta atual como transporte novo e não mudar os IDs dos dados.
 
 ## Preparação e assinatura após o ensaio Docker
 

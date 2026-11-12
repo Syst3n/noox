@@ -1,10 +1,10 @@
 # Validação desta entrega
 
-- 215 testes da suíte padrão validados localmente em Node 22.23.5 nesta revisão;
-  CI deve confirmar a execução conjunta. A versão anterior passou 183 testes no CI.
-- A versão anterior passou 23 cenários de transação Docker em Node 22;
-  esta revisão acrescenta o 24º caso: assinatura inválida diante de journal
-  pendente não pode disparar recuperação. O CI executará a suíte completa, além do ensaio separado
+- 239 testes da suíte padrão validados localmente em Node 22.23.5 nesta revisão;
+  CI deve confirmar a execução conjunta. A versão anterior passou 215 testes no CI.
+- A versão anterior passou 24 cenários de transação Docker em Node 22, incluindo
+  assinatura inválida diante de journal pendente sem disparar recuperação.
+  O CI executará a suíte completa, além do ensaio separado
   de HTTP/guard em contêiner descartável. Nenhum ensaio executa na VPS.
 - HTTP local real: 401/200, persistência do modo finish, bloqueio de mutações e
   reinício com marker preservado; durante deploy um start real recebe 503.
@@ -76,3 +76,12 @@ incorretos, configuração existente, symlink/permissões e uploads parcialmente
 falhos sem logging de material privado. Somente path e UID esperados são trocados
 na cópia de teste; CLI publicado mantém root e paths fixos. Não houve chamada
 real para cadastrar secrets, geração de chave definitiva ou Docker na VPS pelo Codex.
+
+## Preparação de conta inativa
+
+24 testes adicionais passam para plan sem escrita, ID livre/grupo exclusivo,
+durabilidade das fases anteriores às mutações, recusa de recursos desconhecidos,
+preservação de falhas parciais, idempotência e invariantes de conta/arquivos.
+O novo job de runner Ubuntu descartável deverá comprovar as ferramentas reais;
+[ACCOUNT-PREPARATION.md](ACCOUNT-PREPARATION.md) descreve efeitos e limites.
+Nenhuma conta ou arquivo de acesso dessa preparação foi instalado na VPS.
