@@ -35,11 +35,15 @@ health, restauração dos dados ou execução do novo adaptador de metadados.
   applicationDataChanges e legacyAccountChanges foram false. Arquivos de recusa
   e sudoers.inactive ficaram somente no staging privado.
 - Porta configurada do SSH reportada pelo proprietário: 22. Endereço externo e
-  fingerprint público do servidor ainda não foram validados para o transporte.
+  chave anunciada foram depois conferidos no probe público do domínio TEST.
 - Fingerprint público do host SSH fornecido pelo proprietário a partir da chave
   pública local da VPS: `SHA256:HLDg33r6E1RTotvaAM8Z7DfNQVy3AhaCvqNeSdH8kUk`
   (ED25519, 256 bits). Esse pin independente é anterior ao probe do domínio TEST;
   não é prova de conectividade ou login. Nenhuma chave privada foi recebida.
+- Probe público do GitHub passou no run `43144396177`, commit
+  `9be52883a8af194ec2a52bfc266f8a8558f22aad`: o domínio TEST:22 anunciou chave
+  correspondente ao pin do proprietário. ZIP/inventário do artifact e fingerprint
+  por ssh-keygen foram conferidos. authentication not-attempted e deployment disabled.
 
 ## Revisão seguinte: autenticação do runtime
 
@@ -80,3 +84,7 @@ ativo auditado e permissões exatas permanecem pendentes.
 [SSH-HOST.md](SSH-HOST.md) prepara uma observação pública sem login. A primeira migração do TEST legado ainda exige
 janela sem live, snapshot dos dados e restauração comprovada. Manter o MAIN,
 dados/UID/GID existentes e backups originais preservados.
+
+O helper de [SSH-CLIENT-KEY.md](SSH-CLIENT-KEY.md) foi preparado para gerar chave
+de cliente nova na VPS e enviá-la por stdin a Secret dedicado. Ainda não foi
+executado pelo proprietário e não instala chave ou permissão de acesso.

@@ -1,7 +1,7 @@
 # Validação desta entrega
 
-- 256 testes da suíte padrão validados localmente em Node 22.23.5 nesta revisão;
-  CI deve confirmar a execução conjunta. A versão anterior passou 243 testes no CI.
+- 271 testes da suíte padrão validados localmente em Node 22.23.5 nesta revisão;
+  CI deve confirmar a execução conjunta. A versão anterior passou 256 testes no CI.
 - A versão anterior passou 24 cenários de transação Docker em Node 22, incluindo
   assinatura inválida diante de journal pendente sem disparar recuperação.
   O CI executará a suíte completa, além do ensaio separado
@@ -96,5 +96,16 @@ arquivos somente no staging privado. Nenhum acesso SSH/sudo ativo foi instalado.
 o fingerprint; keyscan é substituído por fixtures. Cobrem pin independente,
 endpoint fixo TEST:22, formato estrito, chave divergente/resposta mista e ausência
 de credenciais. O pin local da VPS foi informado pelo proprietário e fixado em
-ssh-host.json. O resultado real de rede deverá ser conferido no workflow dedicado;
-os testes padrão continuam usando fixtures e não fazem login.
+ssh-host.json. O probe real passou no run 43144396177 e seu artifact público foi
+validado independentemente por digest/inventário e ssh-keygen contra esse pin.
+Isso registra chave anunciada correspondente, não login. Os testes padrão
+continuam usando fixtures e não fazem login.
+
+## Preparação de chave nova do cliente CI
+
+15 testes adicionais passam para geração real descartável Ed25519, envio stdin
+para cliente gh falso, identidade/host/ledger/configuração recusados, ambiente
+limpo, permissões, não sobrescrita e falha parcial preservada sem logging privado.
+O helper ainda não foi executado na VPS; não houve cadastro real de seu Secret
+nem instalação de authorized_keys ou abertura de acesso. [SSH-CLIENT-KEY.md](SSH-CLIENT-KEY.md)
+descreve efeitos e limites. Chaves de teste não autorizam acesso a serviço algum.

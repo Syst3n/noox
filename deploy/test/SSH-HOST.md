@@ -48,5 +48,11 @@ O teste não valida firewall administrativo, conta, sudo, health ou restauraçã
 13 testes locais adicionais passam, incluindo fingerprint comparado com
 ssh-keygen real e chave pública descartável, validação do alvo/pin/blobs, recusa
 de respostas mistas, limites, ambiente sem credenciais e erros sanitizados.
-As respostas keyscan da suíte são fixtures. A suíte não comprova conexão real;
-o workflow dedicado deverá registrar o resultado da observação do pin informado.
+As respostas keyscan da suíte são fixtures. A observação real separada passou no
+run `43144396177`, commit `9be52883a8af194ec2a52bfc266f8a8558f22aad`.
+O artifact `13911460236` teve ZIP, inventário e fingerprint conferidos, incluindo
+ssh-keygen independente do verificador Node. `ssh-host.known_hosts` contém somente
+a linha pública verificada desse artifact. A prova segue sem autenticação/login.
+
+[SSH-CLIENT-KEY.md](SSH-CLIENT-KEY.md) prepara uma chave nova de cliente em etapa
+separada, sem instalar autorização no servidor ou reutilizar a chave do host.

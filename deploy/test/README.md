@@ -207,6 +207,12 @@ A publicação dos resultados e ajustes no PR privado foi autorizada pelo propri
 
 ## Separação de conta preparada
 
+[SSH-CLIENT-KEY.md](SSH-CLIENT-KEY.md) prepara a criação de uma chave nova de CI
+somente após validar a conta inativa e o host. Usa Secret novo
+`NOOX_TEST_CI_SSH_PRIVATE_KEY` e fingerprint público separado; não substitui
+credenciais legadas e não instala autorização no servidor. O known_hosts público
+em `ssh-host.known_hosts` foi conferido contra o pin independente do proprietário.
+
 A identidade numérica compartilhada foi confirmada. O plano está em
 [BOOTSTRAP-PLAN.md](BOOTSTRAP-PLAN.md). `account-policy.js` prepara a verificação
 da conta dedicada proposta `nooxdeploy-ci`, com grupo privado, sem UID/GID 1000,
