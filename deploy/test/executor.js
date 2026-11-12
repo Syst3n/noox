@@ -87,8 +87,8 @@ async function deploy(io, sha, digest) {
   const req = request(sha, digest);
   // Adapter lock must cover recovery AND the entire transaction, released on process death.
   return io.lock(async () => {
-    await recover(io);
     await io.verifyProvenance(req); // fail closed: trusted CI attestation + branch HEAD
+    await recover(io); // only an authenticated request may trigger reconciliation
     const old = owned(await io.find(ACTIVE));
     idle(await io.status(old.id)); // before download
     await io.pull(req.image);

@@ -1,0 +1,63 @@
+'use strict';
+// Future CI transport library. No network operation is reachable through its CLI.
+const fs = require('node:fs');
+const { execFile } = require('node:child_process');
+const { encodeFrame, validateResult, COMMAND } = require('./request-protocol');
+const { DEPLOY_USER } = require('./account-policy');
+
+function credentialFile(file, privateMode, owner) {
+  if (typeof file !== 'string' || !/^\/[A-Za-z0-9_./-]{1,1023}$/.test(file)) throw Error();
+  const s = fs.lstatSync(file);
+  if (fs.realpathSync(file) !== file || !s.isFile() || s.nlink !== 1 || s.uid !== owner ||
+      (s.mode & (privateMode ? 0o077 : 0o022)) || s.size <= 0 || s.size > 65536) throw Error();
+}
+
+async function sendRequest(config, req, receipt, signature, metadataToken,
+  { execute = execFile, timeoutMs = 600000, owner = process.getuid() } = {}) {
+  // Build before spawning; invalid frames cannot open an SSH connection.
+  const bytes = encodeFrame(req, receipt, signature, metadataToken);
+  let args;
+  try {
+    if (!config || typeof config.host !== 'string' ||
+        !/^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$/.test(config.host) ||
+        !Number.isSafeInteger(config.port) || config.port < 1 || config.port > 65535) throw Error();
+    credentialFile(config.identity, true, owner);
+    credentialFile(config.knownHosts, false, owner);
+    args = ['-F', '/dev/null', '-T', '-o', 'BatchMode=yes',
+      '-o', 'StrictHostKeyChecking=yes', '-o', 'UserKnownHostsFile=' + config.knownHosts,
+      '-o', 'GlobalKnownHostsFile=/dev/null', '-o', 'UpdateHostKeys=no',
+      '-o', 'IdentitiesOnly=yes', '-o', 'IdentityAgent=none',
+      '-o', 'ForwardAgent=no', '-o', 'ClearAllForwardings=yes',
+      '-o', 'PermitLocalCommand=no', '-o', 'ProxyCommand=none', '-o', 'ProxyJump=none',
+      '-o', 'ControlMaster=no', '-o', 'ControlPath=none',
+      '-o', 'PreferredAuthentications=publickey', '-o', 'PasswordAuthentication=no',
+      '-o', 'KbdInteractiveAuthentication=no', '-o', 'ConnectTimeout=10',
+      '-o', 'ConnectionAttempts=1', '-p', String(config.port), '-i', config.identity,
+      '-l', DEPLOY_USER, '--', config.host, COMMAND];
+  } catch { throw Error('SSH_CONFIGURATION_REJECTED'); }
+
+  return new Promise((resolve, reject) => {
+    const fail = () => reject(Error('DEPLOY_RESULT_UNVERIFIED'));
+    try {
+      const child = execute('/usr/bin/ssh', args, {
+        env: { PATH: '/usr/bin:/bin', LANG: 'C', LC_ALL: 'C' },
+        encoding: 'utf8', timeout: timeoutMs, maxBuffer: 4096, windowsHide: true
+      }, (error, stdout) => {
+        if (error) return fail();
+        try {
+          const result = validateResult(JSON.parse(stdout), req);
+          if (JSON.stringify(result) + '\n' !== stdout) throw Error();
+          resolve(result);
+        } catch { fail(); }
+      });
+      child.stdin.on('error', () => { child.kill(); fail(); });
+      child.stdin.end(bytes);
+    } catch { fail(); }
+  });
+}
+
+if (require.main === module) {
+  process.stderr.write('NOOX_TEST_V2_EM_PREPARACAO: SSH sender not activated\n');
+  process.exitCode = 1;
+}
+module.exports = { sendRequest };

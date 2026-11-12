@@ -85,6 +85,22 @@ async function restored(cfg,io,expected=cfg.previous) {
    assert.equal(r.code,'IMAGE_SIGNATURE_REJECTED');assert.equal(io.load(),null);
    await restored(cfg,io);
   }));
+  await test('real Docker: invalid signature cannot reconcile a pending journal',()=>sandbox(images,async(cfg,io)=>{
+   const child=await worker(cfg,{pause:'save:prepared'},true);
+   const done=once(child,'exit');child.kill('SIGKILL');await done;
+   const before=fs.readFileSync(path.join(cfg.dir,'state/transaction.json'));
+   let r;for(let n=0;n<20;n++){
+    r=await worker(cfg,{envelope:{...cfg.envelope,signature:Buffer.alloc(64).toString('base64url')}});
+    if(r.code!=='DEPLOY_BUSY')break;await new Promise(resolve=>setTimeout(resolve,10));
+   }
+   assert.equal(r.code,'IMAGE_SIGNATURE_REJECTED');
+   assert(fs.readFileSync(path.join(cfg.dir,'state/transaction.json')).equals(before));
+   assert(fs.existsSync(path.join(cfg.dir,'control/draining')));
+   assert.equal((await io.find('noox-v2-preview')).id,cfg.previous);
+   assert.equal((await io.inspect(cfg.previous)).running,true);
+   const recovered=await worker(cfg,{action:'recover'});assert.equal(recovered.ok,true,recovered.code);
+   await restored(cfg,io);
+  }));
   await test('real Docker: successful deploy preserves data and immediate rollback',()=>sandbox(images,async(cfg,io)=>{
    const r=await worker(cfg);assert.equal(r.ok,true,r.code);
    const active=await io.find('noox-v2-preview');assert.notEqual(active.id,cfg.previous);
