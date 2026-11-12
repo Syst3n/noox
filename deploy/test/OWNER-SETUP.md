@@ -7,6 +7,8 @@ health, restauração dos dados ou execução do novo adaptador de metadados.
 
 - GitHub CLI 2.103.3 instalado em `tools/gh-2.103.3/bin/gh`, sob
   `/opt/noox-test-deploy`, com checksum oficial conferido.
+  O proprietário confirmou depois owner 0:0 e modo 0700 no diretório da versão,
+  em bin e em bin/gh. A correção limitou-se a esses três caminhos do gh.
 - Chave Ed25519 nova cadastrada no Secret dedicado do TEST. Confiança pública
   instalada em `signing-public.pem` e `signature-policy.json` nessa base.
 - Fingerprint público independente:
@@ -26,6 +28,14 @@ health, restauração dos dados ou execução do novo adaptador de metadados.
 - Run real de build/publicação: `43128134452`, tentativa 1, sucesso. O job
   `deploy-test` foi ignorado. Não houve pull/health da nova imagem na VPS por
   esse procedimento de assinatura.
+- `prepare-account.js` do commit `eac5758a8d6ed238e36101a0334cefce485e9dae`
+  passou --plan e --apply na VPS. Resultado account-prepared-inactive para
+  `nooxdeploy-ci`, UID/GID 500:500, home `/var/lib/nooxdeploy-ci`, senha bloqueada,
+  expiração e shell nologin; ssh disabled, sudo denied e deployment disabled.
+  applicationDataChanges e legacyAccountChanges foram false. Arquivos de recusa
+  e sudoers.inactive ficaram somente no staging privado.
+- Porta configurada do SSH reportada pelo proprietário: 22. Endereço externo e
+  fingerprint público do servidor ainda não foram validados para o transporte.
 
 ## Revisão seguinte: autenticação do runtime
 
@@ -46,9 +56,9 @@ deve fornecer token efêmero com `contents: read` e `actions: read` em job próp
 Transporte desse token por stdin e entrada root têm bibliotecas propostas em
 [TRANSPORT.md](TRANSPORT.md), com CLIs bloqueados. Launcher, instalação e
 permissões do job ainda precisam de revisão. Não enviar token por chat ou argv.
-As permissões/owner do binário gh instalado ainda devem ser conferidas antes de
-usar o novo adaptador na VPS; instalação via tar pode preservar owner do arquivo.
-O adaptador recusa um binário que não seja root-owned e protegido contra escrita.
+O owner do gh extraído era inicialmente 1001:1001. O proprietário corrigiu os
+três caminhos exigidos pelo adaptador para root 0700. O adaptador continua
+recusando binário/ancestrais que não sejam root-owned e protegidos contra escrita.
 
 PR #3 acrescentou o décimo módulo ao pacote e o diretório vazio ao instalador,
 e foi integrada somente em test no commit `e8490a7043a7494495fa82f584d885b9f8cc0756`.
@@ -60,8 +70,9 @@ não habilita CLI, wrapper, SSH, sudo, conta, job remoto ou contêiner.
 
 ## Pendências de ativação
 
-Conta `nooxdeploy-ci` com identidade distinta de UID/GID 1000, transporte restrito,
-credenciais temporárias, verificação de host, entry point auditado e permissões
-exatas permanecem pendentes. A primeira migração do TEST legado ainda exige
+Conta `nooxdeploy-ci` foi criada inativa com identidade distinta de UID/GID 1000.
+Transporte restrito, credenciais temporárias, verificação de host, entry point
+ativo auditado e permissões exatas permanecem pendentes.
+[SSH-HOST.md](SSH-HOST.md) prepara uma observação pública sem login. A primeira migração do TEST legado ainda exige
 janela sem live, snapshot dos dados e restauração comprovada. Manter o MAIN,
 dados/UID/GID existentes e backups originais preservados.
