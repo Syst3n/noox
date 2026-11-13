@@ -37,15 +37,24 @@ function serviceFile(file) {
   if (!s.isFile() || s.uid !== 0 || s.nlink !== 1 || (s.mode & 0o022) || s.size > 65536) fail();
   return fs.readFileSync(resolved, 'utf8');
 }
+function parseServiceProperties(text) {
+  const p = {}, allowed = new Set(['LoadState', 'ActiveState', 'CanReload', 'DropInPaths', 'Environment', 'FragmentPath', 'ExecStart', 'ExecReload']);
+  for (const row of text.trimEnd().split('\n')) {
+    const i = row.indexOf('='), key = row.slice(0, i);
+    if (i < 1 || !allowed.has(key) || (p[key] !== undefined && key !== 'ExecReload')) fail();
+    // systemctl emits one property row per command in a multi-command reload.
+    const value = row.slice(i + 1); p[key] = p[key] === undefined ? value : p[key] + '\n' + value;
+  }
+  return p;
+}
 function ubuntuSshService() {
   const check = () => {
     const text = systemCommand('/usr/bin/systemctl', ['show', 'ssh.service', '--no-pager',
       '--property=LoadState,ActiveState,CanReload,DropInPaths,Environment,FragmentPath,ExecStart,ExecReload']);
-    const p = {};
-    for (const row of text.trimEnd().split('\n')) { const i = row.indexOf('='); if (i < 1 || p[row.slice(0, i)] !== undefined) fail(); p[row.slice(0, i)] = row.slice(i + 1); }
+    const p = parseServiceProperties(text);
     if (!['/usr/lib/systemd/system/ssh.service', '/lib/systemd/system/ssh.service'].includes(p.FragmentPath)) fail();
     return validateServiceUnit(serviceFile(p.FragmentPath), serviceFile('/etc/default/ssh'), p);
   };
   return { check, reload: async () => { check(); systemCommand('/usr/bin/systemctl', ['reload', 'ssh.service']); check(); } };
 }
-module.exports = { validateServiceUnit, ubuntuSshService };
+module.exports = { validateServiceUnit, parseServiceProperties, ubuntuSshService };
