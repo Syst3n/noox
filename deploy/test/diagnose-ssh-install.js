@@ -25,6 +25,20 @@ function present(file) { try { fs.lstatSync(file); return true; } catch (e) { if
 function privateFileSafe(file, owner) {
   try { const s = fs.lstatSync(file); return s.isFile() && s.uid === owner && s.nlink === 1 && (s.mode & 0o777) === 0o600 && fs.realpathSync(file) === file; } catch { return false; }
 }
+function ancestorModeTraversal(file) {
+  // Mode-bit observation for UID/GID 500, not an ACL or mount-execution test.
+  try {
+    for (let dir = path.dirname(file); ; dir = path.dirname(dir)) {
+      if (present(dir)) {
+        const s = fs.lstatSync(dir);
+        if (!s.isDirectory() || fs.realpathSync(dir) !== dir) return null;
+        const bit = s.uid === 500 ? 0o100 : s.gid === 500 ? 0o010 : 0o001;
+        if (!(s.mode & bit)) return false;
+      }
+      if (dir === '/') return true;
+    }
+  } catch { return null; }
+}
 function logSummary(records, usermod = false) {
   const rows = records.filter(r => r && typeof r.MESSAGE === 'string');
   const belongs = r => r.MESSAGE.includes(USER);
@@ -96,6 +110,7 @@ function diagnose({ base = BASE, owner = 0, config = '/etc/ssh/sshd_config', dro
     originalFailureRecorded: false, account, ownedArtifactsAbsent: checks.every(Boolean), configurationUnchanged: configUnchanged,
     otherPoliciesPreserved: preservedPolicies, sshServiceActive: service.status === 0,
     baselineAccessPolicy: accessRules,
+    artifactAncestorModeTraversal: paths.map(ancestorModeTraversal),
     dedicatedPrivateKeyFileSafe: privateFileSafe(path.join(base, 'ssh-client-bootstrap/id_ed25519'), owner),
     systemNologinPresent: nologinPaths.some(present),
     sshLogs: sshLogs === null ? { available: false } : { available: true, ...logSummary(sshLogs) },

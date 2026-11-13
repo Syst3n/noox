@@ -16,6 +16,9 @@ home protegido, ausência dos quatro arquivos, configuração e políticas
 root/legada contra os digests do journal. A privada dedicada é apenas objeto de
 lstat, nunca aberta. Consulta flags da política de acesso e serviço, sem imprimir
 regras, nomes de terceiros, configuração completa ou shadow.
+Observa também bits de travessia dos ancestrais dos quatro paths, na ordem
+command/shell/chave pública/drop-in. Isso não é teste de ACL/noexec e não altera
+permissões de diretório. Uma restrição será investigada antes de qualquer ajuste.
 
 Consulta somente journalctl de ssh.service e do identificador usermod numa
 janela de 180 segundos antes e 30 depois do mtime do journal terminal, limitada

@@ -6,6 +6,7 @@ const hash = v => crypto.createHash('sha256').update(v).digest('hex');
 function scenario(fn) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'noox-failure-report-'));
   try {
+    fs.chmodSync(root, 0o755);
     const base = path.join(root, 'base'), state = path.join(base, 'state'), keys = path.join(base, 'ssh-client-bootstrap');
     fs.mkdirSync(base); fs.mkdirSync(state, { mode: 0o700 }); fs.mkdirSync(keys, { mode: 0o700 });
     const id = 'a'.repeat(32), home = path.join(root, 'home'), config = path.join(root, 'sshd_config'), dropins = path.join(root, 'dropins');
@@ -41,15 +42,18 @@ test('read-only failure report verifies restored state and emits only booleans/c
   assert.equal(r.configurationUnchanged, true); assert.deepEqual(r.otherPoliciesPreserved, { root: true, nooxdeploy: true });
   assert.equal(r.sshLogs.accessListDenied, true); assert.equal(r.originalFailureRecorded, false);
   assert.equal(r.dedicatedPrivateKeyFileSafe, true); assert.equal(r.ownedArtifactsAbsent, true);
+  assert.deepEqual(r.artifactAncestorModeTraversal, [true]);
   assert(!text.includes('DISPOSABLE_')); assert(!text.includes('100'));
   assert(fs.readFileSync(c.journal).equals(before));
   assert(c.calls.every(call => !call.includes('--apply') && !call.includes('reload') && !call.includes('usermod')));
 }));
 test('unavailable logs stay unknown and a symlinked private-key path is not opened', () => scenario(c => {
   c.model.logStatus = 1;
+  fs.chmodSync(c.root, 0o700);
   const file = path.join(c.options.base, 'ssh-client-bootstrap/id_ed25519'); fs.unlinkSync(file); fs.symlinkSync(c.journal, file);
   const r = diagnose(c.options); assert.equal(r.sshLogs.available, false); assert.equal(r.accountChangeLogs.available, false);
   assert.equal(r.dedicatedPrivateKeyFileSafe, false);
+  assert.deepEqual(r.artifactAncestorModeTraversal, [false]);
 }));
 test('log classification correlates only the dedicated account and never returns text/IP/key fragments', () => {
   const r = logSummary([{ _PID: '2', MESSAGE: 'Accepted publickey for root RAW_SECRET' },
