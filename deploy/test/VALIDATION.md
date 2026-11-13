@@ -1,5 +1,10 @@
 # Validação desta entrega
 
+- Cinco testes desta revisão cobrem o ensaio privado de pré-autenticação com
+  sshd nativo e o fallback limitado de auth.log. O relatório real da VPS confirmou
+  rollback completo, mas a causa original ainda está pendente. O ensaio não
+  repete a instalação nem recarrega/habilita acesso de produção.
+
 - Esta revisão acrescenta 20 testes do instalador e três do bootstrap de fonte
   preservada do diagnóstico SSH, e amplia o
   job Ubuntu para executar install/reload/disable, falha de reload e SIGKILL real.

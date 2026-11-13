@@ -1,7 +1,7 @@
 'use strict';
 const { test } = require('node:test'), assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os'), crypto = require('node:crypto');
-const { diagnose, logSummary } = require('../diagnose-ssh-install');
+const { diagnose, logSummary, authTail } = require('../diagnose-ssh-install');
 const hash = v => crypto.createHash('sha256').update(v).digest('hex');
 function scenario(fn) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'noox-failure-report-'));
@@ -32,7 +32,7 @@ function scenario(fn) {
       assert.equal(binary, '/usr/bin/journalctl'); assert(args.includes('--lines=200')); assert(args.includes('--since')); assert(args.includes('--until'));
       return { status: model.logStatus, stdout: JSON.stringify({ _PID: '100', MESSAGE: 'User nooxdeploy-ci not allowed because not listed in AllowUsers DISPOSABLE_RAW_LOG_NOT_TO_OUTPUT' }) + '\n' };
     };
-    const options = { base, config, dropins, home, owner: process.getuid(), configPin, paths: [path.join(root, 'command')], nologinPaths: [path.join(root, 'nologin')], command };
+    const options = { base, config, dropins, home, owner: process.getuid(), configPin, paths: [path.join(root, 'command')], nologinPaths: [path.join(root, 'nologin')], authLogs: [], command };
     fn({ root, journal, options, calls, model });
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 }
@@ -61,4 +61,18 @@ test('log classification correlates only the dedicated account and never returns
     { _PID: '1', MESSAGE: 'Authentication refused: bad ownership or modes for directory /example' }]);
   assert.equal(r.matchedEntries, 2); assert.equal(r.publicKeyAccepted, false); assert.equal(r.badPermissions, true);
   assert(!JSON.stringify(r).includes('RAW_')); assert(!JSON.stringify(r).includes('203.0.113.1'));
+});
+test('bounded auth log fallback respects timestamps, hides raw messages and rejects symlinks', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'noox-auth-log-'));
+  try {
+    const file = path.join(root, 'auth.log'), now = Date.now(), iso = new Date(now).toISOString();
+    fs.writeFileSync(file, '2000-01-01T00:00:00Z host sshd[1]: Accepted publickey for nooxdeploy-ci\n' +
+      iso + ' host sshd[2]: Failed publickey for nooxdeploy-ci from 203.0.113.2 RAW_PRIVATE\n' +
+      iso + ' host sshd[2]: User nooxdeploy-ci not allowed because not listed in AllowUsers\n', { mode: 0o600 });
+    const r = authTail(file, now - 1000, now + 1000); assert.equal(r.available, true);
+    assert.equal(r.ssh.publicKeyAccepted, false); assert.equal(r.ssh.accessListDenied, true); assert.equal(r.ssh.matchedEntries, 2);
+    assert.equal(r.accountChanges.matchedEntries, 0);
+    assert(!JSON.stringify(r).includes('RAW_PRIVATE')); assert(!JSON.stringify(r).includes('203.0.113.2'));
+    fs.symlinkSync(file, file + '.link'); assert.equal(authTail(file + '.link', now - 1000, now + 1000).available, false);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

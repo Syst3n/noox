@@ -57,9 +57,38 @@ function logSummary(records, usermod = false) {
     sessionOpened: any(/session opened for user nooxdeploy-ci/),
     serviceReloadFailureInWindow: rows.some(r => /(?:reload.*failed|failed to reload)/i.test(r.MESSAGE)) };
 }
+function authTail(file, start, end) {
+  let fd;
+  try {
+    if (fs.realpathSync(file) !== file) return { available: false };
+    fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    const s = fs.fstatSync(fd), limit = 262144;
+    if (!s.isFile() || s.nlink !== 1 || (s.mode & 0o002) || s.uid === 500 || s.gid === 500) return { available: false };
+    const offset = Math.max(0, s.size - limit), buffer = Buffer.alloc(Math.min(s.size, limit));
+    const count = fs.readSync(fd, buffer, 0, buffer.length, offset);
+    let lines = buffer.subarray(0, count).toString('utf8').split('\n'); if (offset) lines = lines.slice(1);
+    const year = new Date((start + end) / 2).getFullYear(), months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+    const rows = []; let parsedTimestamps = 0;
+    for (const line of lines) {
+      let timestamp = NaN;
+      const iso = /^(\d{4}-\d\d-\d\dT\S+)/.exec(line), old = /^([A-Z][a-z]{2})\s+(\d{1,2})\s+(\d\d):(\d\d):(\d\d)\s/.exec(line);
+      if (iso) timestamp = Date.parse(iso[1]);
+      else if (old && months.includes(old[1])) {
+        const candidates = [year - 1, year, year + 1].map(y => new Date(y, months.indexOf(old[1]), Number(old[2]), Number(old[3]), Number(old[4]), Number(old[5])).getTime());
+        timestamp = candidates.sort((a, b) => Math.abs(a - (start + end) / 2) - Math.abs(b - (start + end) / 2))[0];
+      }
+      if (!Number.isFinite(timestamp)) continue; parsedTimestamps++;
+      if (timestamp < start || timestamp > end) continue;
+      const m = /(sshd(?:-session)?|usermod)\[(\d+)\]:\s*(.*)$/.exec(line);
+      if (m) rows.push({ kind: m[1], _PID: m[2], MESSAGE: m[3] });
+    }
+    return { available: true, tailOnly: offset > 0, bytesRead: count, parsedTimestamps,
+      ssh: logSummary(rows.filter(r => r.kind !== 'usermod')), accountChanges: logSummary(rows.filter(r => r.kind === 'usermod'), true) };
+  } catch { return { available: false }; } finally { if (fd !== undefined) fs.closeSync(fd); }
+}
 function diagnose({ base = BASE, owner = 0, config = '/etc/ssh/sshd_config', dropins = '/etc/ssh/sshd_config.d',
   home = '/var/lib/nooxdeploy-ci', paths = OWNED, command = execute, configPin = CONFIG_PIN,
-  nologinPaths = ['/run/nologin', '/etc/nologin'] } = {}) {
+  nologinPaths = ['/run/nologin', '/etc/nologin'], authLogs = ['/var/log/auth.log', '/var/log/auth.log.1'] } = {}) {
   if (process.getuid() !== owner) throw Error('SSH_REPORT_ROOT_REQUIRED');
   const journalFile = path.join(base, 'state/ssh-diagnostic-installation.json');
   const j = JSON.parse(safeRead(journalFile, owner, [0o600], 16384));
@@ -105,6 +134,7 @@ function diagnose({ base = BASE, owner = 0, config = '/etc/ssh/sshd_config', dro
     try { return r.stdout.split('\n').filter(Boolean).map(row => JSON.parse(row)); } catch { return null; }
   };
   const sshLogs = logs(['--unit=ssh.service']), usermodLogs = logs(['--identifier=usermod']);
+  const identifierLogs = logs(['--identifier=sshd', '--identifier=sshd-session']);
   const checks = paths.map(file => !present(file));
   return { result: 'NOOX_TEST_SSH_DIAGNOSTIC_FAILURE_REPORT', journalPhase: j.phase,
     originalFailureRecorded: false, account, ownedArtifactsAbsent: checks.every(Boolean), configurationUnchanged: configUnchanged,
@@ -114,6 +144,8 @@ function diagnose({ base = BASE, owner = 0, config = '/etc/ssh/sshd_config', dro
     dedicatedPrivateKeyFileSafe: privateFileSafe(path.join(base, 'ssh-client-bootstrap/id_ed25519'), owner),
     systemNologinPresent: nologinPaths.some(present),
     sshLogs: sshLogs === null ? { available: false } : { available: true, ...logSummary(sshLogs) },
+    sshIdentifierLogs: identifierLogs === null ? { available: false } : { available: true, ...logSummary(identifierLogs) },
+    authFileLogs: authLogs.map(file => authTail(file, mtime - 180000, mtime + 30000)),
     accountChangeLogs: usermodLogs === null ? { available: false } : { available: true, ...logSummary(usermodLogs, true) },
     logWindowBounded: true, logEntryLimitPerQuery: 200, accountChanges: false, configurationChanges: false, deployment: 'not-attempted' };
 }
@@ -124,4 +156,4 @@ if (require.main === module) {
     console.log(JSON.stringify(diagnose()));
   } catch (e) { console.error(/^SSH_REPORT_[A-Z_]+$/.test(e?.message) ? e.message : 'SSH_REPORT_FAILED'); process.exitCode = 1; }
 }
-module.exports = { diagnose, logSummary };
+module.exports = { diagnose, logSummary, authTail };

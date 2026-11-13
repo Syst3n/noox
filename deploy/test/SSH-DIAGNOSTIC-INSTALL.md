@@ -2,6 +2,42 @@
 
 ## Falha real reportada na VPS — investigar antes de repetir
 
+O relatório real do proprietário confirmou journal disabled, conta preparada
+correspondente, expirada/bloqueada/nologin, grupo privado, sudo negado e home
+protegido/vazio. Os quatro arquivos estão ausentes, configuração/digests de
+root/nooxdeploy preservados e ssh.service ativo. Os ancestrais permitem
+travessia por bits de modo, a privada tem metadados seguros, não há nologin
+global e não foram encontradas listas allow/deny de usuários/grupos.
+As duas consultas limitadas ao journal não encontraram registros da conta nova;
+isso não identifica a etapa nem prova ausência de tentativa de autenticação.
+
+`check-ssh-preauth.js --check` acrescenta um ensaio SEM instalação de produção.
+Exige primeiro o rollback confirmado. Verifica hashes dos módulos de política
+da fonte preservada f528ce4c e cria somente uma pasta temporária root 0700 em
+tools. Nela verifica a primitiva de publicação (write/chmod/fsync/link/unlink),
+monta a configuração candidata na posição lexical exata do novo drop-in entre
+os Includes existentes e consulta sshd -t/-T. Compara políticas root/legada e
+restrições do alvo. Relata etapas e nomes de opções divergentes, nunca valores
+da configuração ou stderr bruto. Não executa os programas de diagnóstico.
+
+O ensaio não grava em /etc ou /usr/local, altera conta/journal original, recarrega
+serviço, faz login ou abre a privada do cliente. Remove sua pasta temporária e
+reconfere o baseline e hashes dos dois journals de preparação/instalação. A
+primitiva de filesystem é exercitada só no filesystem de tools, não nos destinos
+de produção; isso e as consultas candidatas não reproduzem todas as condições
+da tentativa antiga. Uma causa continua sendo hipótese até haver evidência.
+
+O coletor também consulta identificadores sshd/sshd-session e lê no máximo
+256 KiB do final de auth.log/auth.log.1, se disponíveis como arquivos regulares,
+sem symlinks. Retém apenas eventos do SSH/usermod na mesma janela temporal e
+classifica a conta nova/PIDs. Timestamps não interpretáveis são excluídos;
+fontes ausentes ficam desconhecidas. Não consulta logs da aplicação nem publica
+texto, endereços ou identificadores de processo. Os relatórios continuam públicos.
+
+Quatro testes nativos do ensaio cobrem sucesso com drop-in anterior, políticas
+divergentes, syntax error sanitizado, fonte alterada e limpeza/preservação.
+Um teste adicional cobre o fallback auth.log com janela temporal e symlink.
+
 O proprietário executou o bootstrap 7bbfc8dd e a fonte preservada f528ce4c.
 O plan passou, inclusive o gate do serviço, mas o apply retornou
 SSH_INSTALL_FAILED_ROLLED_BACK. Isso informa que o caminho de desativação
