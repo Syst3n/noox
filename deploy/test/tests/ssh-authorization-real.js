@@ -26,6 +26,9 @@ async function unusedPort() {
   assert.match(fs.readFileSync('/etc/os-release', 'utf8'), /VERSION_ID="24.04"/);
   assert(!fs.existsSync(BASE)); assert(!fs.existsSync(HOME));
   for (const p of ACTIVE_PATHS) assert(!fs.existsSync(p));
+  // apt may install sshd without starting its service on hosted runners.
+  // Root sshd -T also requires this privilege-separation runtime directory.
+  if (!fs.existsSync('/run/sshd')) fs.mkdirSync('/run/sshd', { mode: 0o755 });
   const tables = new Map(['passwd', 'group', 'shadow'].map(db => [db, table(db)]));
   const globals = new Map(['/etc/ssh/sshd_config', '/etc/sudoers', '/etc/subuid', '/etc/subgid'].map(p => [p, optional(p)]));
   root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'noox-ssh-system-'))); fs.chmodSync(root, 0o755);
@@ -57,7 +60,6 @@ async function unusedPort() {
   fs.mkdirSync(path.dirname(keyfile), { mode: 0o755 });
   fs.writeFileSync(keyfile, authorizedKey(pub, clientPin, command), { mode: 0o644 });
   fs.writeFileSync(dropin, policy(command, keyfile), { mode: 0o600 });
-  if (!fs.existsSync('/run/sshd')) fs.mkdirSync('/run/sshd', { mode: 0o755 });
   required('/usr/sbin/sshd', ['-t', '-f', config]);
   inspectEffective(required('/usr/sbin/sshd', ['-T', '-f', config, '-C', 'user=' + USER + ',host=localhost,addr=127.0.0.1']), command, keyfile);
   const hostLine = '[127.0.0.1]:' + port + ' ' + hostPub.trim().split(/\s+/).slice(0, 2).join(' ') + '\n';
@@ -108,7 +110,10 @@ async function unusedPort() {
   for (const file of ACTIVE_PATHS) assert(!fs.existsSync(file));
   assert(!fs.existsSync(BASE)); assert(!fs.existsSync(HOME));
   console.log('NOOX_DISPOSABLE_SSH_AUTHORIZATION_REAL_OK: strict host/client authentication, challenge, expired account refusal, shell/deploy/subsystem/PTY/forwarding refusal, sudo denied, global and legacy state preserved; fixture only');
-})().catch(() => { console.error('NOOX_DISPOSABLE_SSH_AUTHORIZATION_REAL_FAILED phase=' + phase); process.exitCode = 1; })
+})().catch(error => {
+  const code = /^(SSH_AUTH|ACCOUNT)_[A-Z_]+$/.test(error?.message) ? error.message : 'FIXTURE_ASSERTION_FAILED';
+  console.error('NOOX_DISPOSABLE_SSH_AUTHORIZATION_REAL_FAILED phase=' + phase + ' code=' + code); process.exitCode = 1;
+})
   .finally(async () => {
     if (daemon?.pid && daemon.exitCode === null) { const exited = once(daemon, 'exit'); daemon.kill('SIGTERM'); await exited; }
     if (root) fs.rmSync(root, { recursive: true, force: true });
