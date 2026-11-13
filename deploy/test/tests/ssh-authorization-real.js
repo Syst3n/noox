@@ -10,6 +10,7 @@ const { fingerprint } = require('../ssh-host-probe');
 const { planSshAuthorization } = require('../plan-ssh-authorization');
 const { configSnapshot } = require('../plan-ssh-authorization');
 const { installDiagnostic, localProbe } = require('../install-ssh-diagnostic');
+const { validateServiceUnit } = require('../ssh-system-service');
 const { USER, policy, authorizedKey, inspectEffective } = require('../ssh-authorization');
 let phase = 'fixture-gates', daemon, root, serverLog, sessionStatus;
 const env = { PATH: '/usr/sbin:/usr/bin:/sbin:/bin', HOME: '/root', LANG: 'C', LC_ALL: 'C' };
@@ -33,6 +34,15 @@ async function unusedPort() {
   if (!fs.existsSync('/run/sshd')) fs.mkdirSync('/run/sshd', { mode: 0o755 });
   const tables = new Map(['passwd', 'group', 'shadow'].map(db => [db, table(db)]));
   const globals = new Map(['/etc/ssh/sshd_config', '/etc/sudoers', '/etc/subuid', '/etc/subgid'].map(p => [p, optional(p)]));
+  phase = 'packaged-service-format';
+  // Read-only native systemd metadata: never start/reload the global service.
+  const properties = {};
+  for (const line of required('/usr/bin/systemctl', ['show', 'ssh.service', '--no-pager',
+    '--property=LoadState,ActiveState,CanReload,DropInPaths,Environment,FragmentPath,ExecStart,ExecReload']).trimEnd().split('\n')) {
+    const index = line.indexOf('='); properties[line.slice(0, index)] = line.slice(index + 1);
+  }
+  assert.match(validateServiceUnit(fs.readFileSync(properties.FragmentPath, 'utf8'), fs.readFileSync('/etc/default/ssh', 'utf8'),
+    { ...properties, ActiveState: 'active' }), /^[a-f0-9]{64}$/);
   // AuthorizedKeysFile StrictModes checks every ancestor, including /tmp.
   // Use a private fixture under root-owned /run, never a world-writable ancestor.
   const runtime = fs.statSync('/run'); assert.equal(runtime.uid, 0); assert.equal(runtime.mode & 0o022, 0);

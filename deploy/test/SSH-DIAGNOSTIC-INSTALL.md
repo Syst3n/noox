@@ -55,6 +55,15 @@ O apply ready repetido valida os arquivos/conta e repete o diagnóstico, sem nov
 alteração de conta. O código-fonte usado precisa permanecer em pasta privada
 versionada na VPS para executar --disable ou inspecionar uma interrupção.
 
+`bootstrap-ssh-diagnostic.sh --plan|--apply|--disable` baixa 11 arquivos do commit
+imutável `0f6e940c45ee6e1eeaecc96c4ffad5109952931a`, confere cada SHA-256 e
+preserva a pasta root 0700 `tools/ssh-diagnostic-<commit>` com arquivos 0600.
+Em chamadas seguintes reconfere inventário/owner/modos/hashes sem substituir
+conteúdo. Recusa fonte alterada, symlink, arquivos extras ou recuperação sem
+fonte preservada. Usa gh/perfil privados com ambiente limpo apenas no download;
+Node recebe ambiente limpo sem credencial GitHub. O plan do bootstrap só grava
+essa ferramenta privada; continua sem alterações na conta/SSH/aplicação.
+
 ## Desativação, falhas e interrupção
 
 `--disable` exige o journal próprio e a identidade/GECOS da preparação. Primeiro
@@ -86,6 +95,10 @@ dez falhas por etapa, reload recusado, arquivo desconhecido preservado com conta
 fechada, transação/configuração/serviço/paths recusados, shell sem avaliação e
 parser de unit/SSHD_OPTS. Não usam a chave definitiva.
 
+Três testes do bootstrap conferem manifesto/fonte, retenção e reuso para os três
+modos, corrupção recusada antes de Node, limpeza apenas do temporário e recusa
+de fonte modificada sem sobrescrita. Gh/Node são fixtures nesse teste de download.
+
 O teste real em Ubuntu descartável agora usa o MESMO instalador: instala/recarrega
 um daemon próprio em loopback, prova sessão local e recusas de comandos, desativa,
 força falha de reload e mata um processo instalador com SIGKILL após habilitar a
@@ -95,7 +108,9 @@ usa VPS/Secrets. Apenas a fixture arquiva journals terminais para testar outra
 transação independente; produção não oferece reset automático de journal.
 
 A chamada de reload da fixture sinaliza somente seu daemon. O gate do unit Ubuntu
-é testado com propriedades de fixture; na VPS ele ainda precisa passar --plan.
+tem testes de propriedades recusadas e consulta read-only ao systemctl/unit
+instalados no runner; o estado ativo é simulado nessa consulta, sem iniciar o
+serviço global. Na VPS todos os campos reais ainda precisam passar --plan.
 O resultado do CI deve ser conferido separadamente. Login externo pelo CI,
 isolamento por Environment/branch, sudo/executor e migração/restauração do TEST
 continuam pendentes. Deploy automático segue desativado.

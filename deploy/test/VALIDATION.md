@@ -1,6 +1,7 @@
 # Validação desta entrega
 
-- Esta revisão acrescenta 20 testes do instalador de diagnóstico SSH e amplia o
+- Esta revisão acrescenta 20 testes do instalador e três do bootstrap de fonte
+  preservada do diagnóstico SSH, e amplia o
   job Ubuntu para executar install/reload/disable, falha de reload e SIGKILL real.
   A versão anterior passou 297 testes padrão e 24 cenários Docker no run
   43336537911. Detalhes em [SSH-DIAGNOSTIC-INSTALL.md](SSH-DIAGNOSTIC-INSTALL.md).
