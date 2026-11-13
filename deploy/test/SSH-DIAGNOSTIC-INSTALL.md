@@ -1,5 +1,35 @@
 # Instalação reversível do diagnóstico SSH
 
+## Falha real reportada na VPS — investigar antes de repetir
+
+O proprietário executou o bootstrap 7bbfc8dd e a fonte preservada f528ce4c.
+O plan passou, inclusive o gate do serviço, mas o apply retornou
+SSH_INSTALL_FAILED_ROLLED_BACK. Isso informa que o caminho de desativação
+terminou, não comprova que a autenticação funcionou. A revisão instalada não
+persistiu a causa original: seu callback de auditoria padrão é vazio e o journal
+terminal guarda apenas disabled. Não existe diagnóstico retroativo exato da
+etapa a partir desse journal. Não apagar/resetar o journal nem repetir apply.
+
+`diagnose-ssh-install.js --check` é uma ferramenta separada, somente leitura e
+sem dependências locais. Confere flags de identidade/expiração/shell/grupos/sudo,
+home protegido, ausência dos quatro arquivos, configuração e políticas
+root/legada contra os digests do journal. A privada dedicada é apenas objeto de
+lstat, nunca aberta. Consulta flags da política de acesso e serviço, sem imprimir
+regras, nomes de terceiros, configuração completa ou shadow.
+
+Consulta somente journalctl de ssh.service e do identificador usermod numa
+janela de 180 segundos antes e 30 depois do mtime do journal terminal, limitada
+a 200 registros por consulta. Correlaciona conta nova/PIDs e retorna apenas
+contagens e flags de categorias; não retorna mensagens, IPs, fingerprints de
+logs, tokens ou comandos. Consulta indisponível fica desconhecida; ausência de
+categoria numa janela limitada não exclui a causa. Não consulta logs da aplicação,
+faz login, recarrega serviço, altera conta/arquivos ou tenta instalar novamente.
+
+Três testes com fixtures verificam a consulta sem escrita, flags de rollback,
+sanitização de logs/config/shadow/privada, logs indisponíveis e privada symlink
+não aberta. O resultado da consulta na VPS ainda é necessário para corrigir a
+causa específica. A aprovação anterior do CI se refere ao ambiente descartável.
+
 O proprietário executou a pré-verificação da revisão 65233d8e na VPS. Resultado
 NOOX_TEST_SSH_AUTHORIZATION_PLAN_READY, conta 500:500 inativa, sudo negado,
 fingerprints de host/cliente conferidos e configurationChanges/accountChanges/
