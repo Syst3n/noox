@@ -9,7 +9,7 @@ const { BASE, HOME, ACTIVE_PATHS } = require('../account-layout');
 const { fingerprint } = require('../ssh-host-probe');
 const { planSshAuthorization } = require('../plan-ssh-authorization');
 const { USER, policy, authorizedKey, inspectEffective } = require('../ssh-authorization');
-let phase = 'fixture-gates', daemon, root;
+let phase = 'fixture-gates', daemon, root, serverLog, sessionStatus;
 const env = { PATH: '/usr/sbin:/usr/bin:/sbin:/bin', HOME: '/root', LANG: 'C', LC_ALL: 'C' };
 function run(binary, args, input) { return spawnSync(binary, args, { input, encoding: 'utf8', timeout: 10000, env, maxBuffer: 1024 * 1024 }); }
 function required(binary, args) { const r = run(binary, args); assert.equal(r.status, 0, 'fixture command failed'); return r.stdout; }
@@ -31,7 +31,10 @@ async function unusedPort() {
   if (!fs.existsSync('/run/sshd')) fs.mkdirSync('/run/sshd', { mode: 0o755 });
   const tables = new Map(['passwd', 'group', 'shadow'].map(db => [db, table(db)]));
   const globals = new Map(['/etc/ssh/sshd_config', '/etc/sudoers', '/etc/subuid', '/etc/subgid'].map(p => [p, optional(p)]));
-  root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'noox-ssh-system-'))); fs.chmodSync(root, 0o755);
+  // AuthorizedKeysFile StrictModes checks every ancestor, including /tmp.
+  // Use a private fixture under root-owned /run, never a world-writable ancestor.
+  const runtime = fs.statSync('/run'); assert.equal(runtime.uid, 0); assert.equal(runtime.mode & 0o022, 0);
+  root = fs.realpathSync(fs.mkdtempSync('/run/noox-ssh-system-')); fs.chmodSync(root, 0o755);
   const base = path.join(root, 'base'), home = path.join(root, 'home'), dropins = path.join(root, 'sshd_config.d');
   fs.mkdirSync(base, { mode: 0o755 }); fs.mkdirSync(path.join(base, 'state'), { mode: 0o700 }); fs.mkdirSync(dropins);
   phase = 'inactive-account';
@@ -64,7 +67,8 @@ async function unusedPort() {
   inspectEffective(required('/usr/sbin/sshd', ['-T', '-f', config, '-C', 'user=' + USER + ',host=localhost,addr=127.0.0.1']), command, keyfile);
   const hostLine = '[127.0.0.1]:' + port + ' ' + hostPub.trim().split(/\s+/).slice(0, 2).join(' ') + '\n';
   const known = path.join(root, 'known_hosts'); fs.writeFileSync(known, hostLine, { mode: 0o600 });
-  daemon = spawn('/usr/sbin/sshd', ['-D', '-e', '-f', config], { env, stdio: 'ignore' });
+  serverLog = path.join(root, 'sshd.log');
+  daemon = spawn('/usr/sbin/sshd', ['-D', '-f', config, '-E', serverLog], { env, stdio: 'ignore' });
   for (let i = 0; i < 30; i++) {
     assert.equal(daemon.exitCode, null);
     const ready = await new Promise(resolve => { const s = net.connect(port, '127.0.0.1'); s.once('connect', () => { s.destroy(); resolve(true); }); s.once('error', () => resolve(false)); });
@@ -81,7 +85,7 @@ async function unusedPort() {
   required('/usr/sbin/usermod', ['--shell', '/bin/sh', '--expiredate', '', USER]);
   const shadow = required('/usr/bin/getent', ['shadow', USER]).trim().split(':'); assert.equal(shadow[1], '!'); assert.equal(shadow[7], '');
   phase = 'authenticated-session';
-  const ok = ssh(diagnostic); assert.equal(ok.status, 0, 'diagnostic authentication failed');
+  const ok = ssh(diagnostic); sessionStatus = ok.status; assert.equal(ok.status, 0, 'diagnostic authentication failed');
   assert.deepEqual(JSON.parse(ok.stdout), { result: 'NOOX_TEST_SSH_AUTHENTICATED', challenge: nonce, uid: 500, deployment: 'disabled' });
   phase = 'commands-refused';
   const sentinel = path.join(root, 'MUST_NOT_EXIST');
@@ -113,6 +117,11 @@ async function unusedPort() {
 })().catch(error => {
   const code = /^(SSH_AUTH|ACCOUNT)_[A-Z_]+$/.test(error?.message) ? error.message : 'FIXTURE_ASSERTION_FAILED';
   console.error('NOOX_DISPOSABLE_SSH_AUTHORIZATION_REAL_FAILED phase=' + phase + ' code=' + code); process.exitCode = 1;
+  if (phase === 'authenticated-session') {
+    const log = serverLog && fs.existsSync(serverLog) ? fs.readFileSync(serverLog, 'utf8') : '';
+    console.error(JSON.stringify({ fixtureOnly: true, sessionStatus, badModes: /bad ownership|bad modes/i.test(log),
+      accountDenied: /account.*(expired|locked)|PAM.*(denied|error)/i.test(log), serverExited: daemon?.exitCode !== null }));
+  }
 })
   .finally(async () => {
     if (daemon?.pid && daemon.exitCode === null) { const exited = once(daemon, 'exit'); daemon.kill('SIGTERM'); await exited; }
