@@ -1,5 +1,9 @@
 # Pré-verificação da autorização SSH de diagnóstico
 
+O proprietário executou --plan na VPS e recebeu PLAN_READY sem alterações.
+[SSH-DIAGNOSTIC-INSTALL.md](SSH-DIAGNOSTIC-INSTALL.md) descreve o instalador
+seguinte, limitado ao diagnóstico, com shell restrito e desativação própria.
+
 A chave nova do cliente foi cadastrada pelo proprietário e conferida no CI:
 run [43311591247](https://github.com/Syst3n/noox/actions/runs/43311591247), commit
 `ff07bfcff74e59a0742775d1e4052eb049b6fa8d`. O fingerprint derivado da privada

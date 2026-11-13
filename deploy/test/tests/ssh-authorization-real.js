@@ -8,6 +8,8 @@ const { prepareAccount } = require('../prepare-account');
 const { BASE, HOME, ACTIVE_PATHS } = require('../account-layout');
 const { fingerprint } = require('../ssh-host-probe');
 const { planSshAuthorization } = require('../plan-ssh-authorization');
+const { configSnapshot } = require('../plan-ssh-authorization');
+const { installDiagnostic, localProbe } = require('../install-ssh-diagnostic');
 const { USER, policy, authorizedKey, inspectEffective } = require('../ssh-authorization');
 let phase = 'fixture-gates', daemon, root, serverLog, sessionStatus;
 const env = { PATH: '/usr/sbin:/usr/bin:/sbin:/bin', HOME: '/root', LANG: 'C', LC_ALL: 'C' };
@@ -58,13 +60,8 @@ async function unusedPort() {
   assert.equal((await planSshAuthorization(options)).result, 'NOOX_TEST_SSH_AUTHORIZATION_PLAN_READY');
   assert(fs.readFileSync(config).equals(before)); assert(fs.readFileSync(path.join(base, 'state/account-preparation.json')).equals(ledger));
   assert(!fs.existsSync(command)); assert(!fs.existsSync(path.dirname(keyfile))); assert(!fs.existsSync(dropin));
-  phase = 'fixture-only-policy';
-  fs.copyFileSync(path.resolve(__dirname, '../ssh-auth-check.sh'), command); fs.chmodSync(command, 0o755);
-  fs.mkdirSync(path.dirname(keyfile), { mode: 0o755 });
-  fs.writeFileSync(keyfile, authorizedKey(pub, clientPin, command), { mode: 0o644 });
-  fs.writeFileSync(dropin, policy(command, keyfile), { mode: 0o600 });
+  phase = 'fixture-daemon';
   required('/usr/sbin/sshd', ['-t', '-f', config]);
-  inspectEffective(required('/usr/sbin/sshd', ['-T', '-f', config, '-C', 'user=' + USER + ',host=localhost,addr=127.0.0.1']), command, keyfile);
   const hostLine = '[127.0.0.1]:' + port + ' ' + hostPub.trim().split(/\s+/).slice(0, 2).join(' ') + '\n';
   const known = path.join(root, 'known_hosts'); fs.writeFileSync(known, hostLine, { mode: 0o600 });
   serverLog = path.join(root, 'sshd.log');
@@ -81,8 +78,20 @@ async function unusedPort() {
   const target = USER + '@127.0.0.1', nonce = 'a'.repeat(32), diagnostic = 'noox-test-auth-check ' + nonce;
   const ssh = (original, extra = [], prefix = args) => run('/usr/bin/ssh', [...prefix, ...extra, target, ...(original === undefined ? [] : [original])]);
   phase = 'expired-account-refused'; assert.equal(ssh(diagnostic).status, 255);
-  phase = 'fixture-only-account-enable';
-  required('/usr/sbin/usermod', ['--shell', '/bin/sh', '--expiredate', '', USER]);
+  phase = 'transaction-install';
+  const shell = path.join(root, 'auth-shell'), aliasKnown = path.join(root, 'alias_known_hosts');
+  fs.writeFileSync(aliasKnown, 'test.noox.livesysten.tech ' + hostPub.trim().split(/\s+/).slice(0, 2).join(' ') + '\n', { mode: 0o600 });
+  const shellBytes = fs.readFileSync(path.resolve(__dirname, '../ssh-auth-shell.sh'), 'utf8').replaceAll('/usr/local/libexec/noox-test-auth-check', command);
+  const installOptions = { base, home, config, dropins, forced: command, keyfile, dropin, shell, shellBytes, clientPin,
+    configurationPin: configSnapshot(config, dropins, 0).digest, planOptions: { hostPublic: path.join(root, 'host.pub'), hostPin },
+    service: { check: () => 'f'.repeat(64), reload: async () => { daemon.kill('SIGHUP'); await wait(200); assert.equal(daemon.exitCode, null); } },
+    probe: () => localProbe({ base, port, hostPin, knownHosts: aliasKnown, key: path.join(root, 'client') }) };
+  assert.equal((await installDiagnostic(installOptions)).result, 'NOOX_TEST_SSH_DIAGNOSTIC_INSTALL_PLAN_READY');
+  assert.equal((await installDiagnostic({ ...installOptions, mode: 'apply', checkpoint: p => {
+    if (p === 'ssh-reloaded') assert.equal(ssh(diagnostic).status, 255);
+  } })).result, 'NOOX_TEST_SSH_DIAGNOSTIC_READY');
+  inspectEffective(required('/usr/sbin/sshd', ['-T', '-f', config, '-C', 'user=' + USER + ',host=localhost,addr=127.0.0.1']), command, keyfile);
+  assert.equal(required('/usr/bin/getent', ['passwd', USER]).trim().split(':')[6], shell);
   const shadow = required('/usr/bin/getent', ['shadow', USER]).trim().split(':'); assert.equal(shadow[1], '!'); assert.equal(shadow[7], '');
   phase = 'authenticated-session';
   const ok = ssh(diagnostic); sessionStatus = ok.status; assert.equal(ok.status, 0, 'diagnostic authentication failed');
@@ -108,12 +117,45 @@ async function unusedPort() {
   const denied = run('/usr/bin/sudo', ['--non-interactive', '--list', '--other-user', USER]);
   assert.match((denied.stdout + denied.stderr).trim(), /^User nooxdeploy-ci is not allowed to run sudo on [A-Za-z0-9_.-]+\.$/);
   assert.notEqual(run('/usr/bin/setpriv', ['--reuid', '500', '--regid', '500', '--clear-groups', '--', '/usr/bin/sudo', '-n', '/usr/bin/true']).status, 0);
+  phase = 'transaction-disable';
+  assert.equal((await installDiagnostic({ ...installOptions, mode: 'apply' })).result, 'NOOX_TEST_SSH_DIAGNOSTIC_ALREADY_READY');
+  assert.equal((await installDiagnostic({ ...installOptions, mode: 'disable' })).result, 'NOOX_TEST_SSH_DIAGNOSTIC_DISABLED');
+  assert.equal(ssh(diagnostic).status, 255);
+  assert.equal((await prepareAccount({ base, home })).result, 'plan-only');
+  // Test-only archival of a terminal journal allows another independent fixture
+  // transaction. Production has no journal reset/reinstall command.
+  const journalPath = path.join(base, 'state/ssh-diagnostic-installation.json');
+  fs.renameSync(journalPath, path.join(root, 'first-disabled-journal.json'));
+  phase = 'transaction-reload-failure';
+  let reloads = 0;
+  await assert.rejects(installDiagnostic({ ...installOptions, mode: 'apply', service: { ...installOptions.service, reload: async () => {
+    if (++reloads === 1) throw Error('DISPOSABLE_RELOAD_FAILURE'); await installOptions.service.reload();
+  } } }), /SSH_INSTALL_FAILED_ROLLED_BACK/);
+  assert.equal(ssh(diagnostic).status, 255); assert.equal(JSON.parse(fs.readFileSync(journalPath)).phase, 'disabled');
+  fs.renameSync(journalPath, path.join(root, 'reload-failure-disabled-journal.json'));
+  phase = 'transaction-sigkill';
+  const driver = path.join(root, 'kill-driver.js');
+  const input = { base, home, config, dropins, forced: command, keyfile, dropin, shell, shellBytes, clientPin,
+    configurationPin: installOptions.configurationPin, planOptions: installOptions.planOptions };
+  fs.writeFileSync(driver, `const {installDiagnostic}=require(${JSON.stringify(path.resolve(__dirname, '../install-ssh-diagnostic'))});
+const options=${JSON.stringify(input)};
+options.service={check:()=> 'f'.repeat(64),reload:async()=>{process.kill(${daemon.pid},'SIGHUP');await new Promise(r=>setTimeout(r,200))}};
+options.checkpoint=p=>{if(p==='account-enabled')process.kill(process.pid,'SIGKILL')};
+installDiagnostic({...options,mode:'apply',probe:()=>{throw Error('PROBE_MUST_NOT_RUN')}}).catch(()=>process.exit(9));
+`, { mode: 0o600 });
+  const killed = run(process.execPath, [driver]); assert.equal(killed.signal, 'SIGKILL');
+  assert.equal(JSON.parse(fs.readFileSync(journalPath)).phase, 'account-enabled');
+  assert.equal(ssh(diagnostic).status, 0); assert.equal(ssh('/bin/sh').status, 1);
+  await wait(100);
+  assert.equal((await installDiagnostic({ ...installOptions, mode: 'disable' })).phase, 'disabled');
+  assert.equal(ssh(diagnostic).status, 255);
+  for (const file of [command, shell, keyfile, dropin]) assert(!fs.existsSync(file));
   for (const [db, bytes] of tables) assert.equal(table(db), bytes);
   for (const [file, bytes] of globals) assert.deepEqual(optional(file), bytes);
   assert(fs.readFileSync(config).equals(before)); assert(fs.readFileSync(path.join(base, 'state/account-preparation.json')).equals(ledger));
   for (const file of ACTIVE_PATHS) assert(!fs.existsSync(file));
   assert(!fs.existsSync(BASE)); assert(!fs.existsSync(HOME));
-  console.log('NOOX_DISPOSABLE_SSH_AUTHORIZATION_REAL_OK: strict host/client authentication, challenge, expired account refusal, shell/deploy/subsystem/PTY/forwarding refusal, sudo denied, global and legacy state preserved; fixture only');
+  console.log('NOOX_DISPOSABLE_SSH_AUTHORIZATION_REAL_OK: transactional install/reload/disable, real authentication and restrictions, restricted login shell, failed reload rollback, SIGKILL recovery, sudo denied, global and legacy state preserved; fixture only');
 })().catch(error => {
   const code = /^(SSH_AUTH|ACCOUNT)_[A-Z_]+$/.test(error?.message) ? error.message : 'FIXTURE_ASSERTION_FAILED';
   console.error('NOOX_DISPOSABLE_SSH_AUTHORIZATION_REAL_FAILED phase=' + phase + ' code=' + code); process.exitCode = 1;

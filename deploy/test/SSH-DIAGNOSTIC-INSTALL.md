@@ -1,0 +1,101 @@
+# Instalação reversível do diagnóstico SSH
+
+O proprietário executou a pré-verificação da revisão 65233d8e na VPS. Resultado
+NOOX_TEST_SSH_AUTHORIZATION_PLAN_READY, conta 500:500 inativa, sudo negado,
+fingerprints de host/cliente conferidos e configurationChanges/accountChanges/
+applicationDataChanges false. Digest da configuração aprovada:
+`7219cbded72222e09cae53e2ecb8f992bdfeef6af51c036ab06d0e8321ae1d19`.
+O instalador fixa esse digest e repete a consulta antes de criar sua transação.
+
+## Escopo
+
+`install-ssh-diagnostic.js --plan` consulta a preparação anterior e o serviço
+Ubuntu ssh.service; não grava arquivos ou altera a conta. `--apply` instala
+somente a autorização de diagnóstico e comprova uma sessão local. Não instala
+launcher de deploy, sudoers, runtime ativo, tarefa de CI remoto ou permissões
+Docker. Não altera MAIN, dados/env/UID 1000 da aplicação ou a conta antiga.
+
+O login shell novo é `/usr/local/libexec/noox-test-auth-shell`, um programa
+restrito que só aceita `-c /usr/local/libexec/noox-test-auth-check`, limpa o
+ambiente e chama esse único executável. Não interpreta o texto do cliente.
+Assim, a conta nunca recebe /bin/sh como shell geral, inclusive em interrupções.
+O forced command e as opções restrict/command da chave permanecem barreiras
+adicionais. O único pedido aceito contém um desafio de 32 hex minúsculos.
+
+## Ordem do apply
+
+1. Confere conta expirada/bloqueada/nologin, home vazio, grupo exclusivo, sudo
+   negado, chaves públicas, configuração aprovada e ancestrais root protegidos.
+   Recusa um programa de login preexistente ou transação parcial/desativada.
+2. Exige ssh.service ativo/recarregável, sem drop-ins/Environment adicionais,
+   unit padrão com sshd -D e reload por teste de sintaxe/HUP, e SSHD_OPTS vazio
+   em /etc/default/ssh. Configuração alternativa exige revisão; não há fallback
+   de start/restart/stop. O plan mostra somente o digest público dessa evidência.
+3. Sob flock, grava intent durável root 0600 em
+   `state/ssh-diagnostic-installation.json`. O journal guarda preparação,
+   fingerprints por digest, bytes públicos de chave e inventário dos quatro
+   arquivos; nunca chave privada, shadow, token ou configuração SSH completa.
+4. Publica command e login shell root 0755, chave pública root 0644 em pasta
+   root 0755 e drop-in root 0600. Escrita/fsync precedem link exclusivo no nome
+   final, sem sobrescrever arquivo preexistente. Confere inventário, política
+   efetiva e digests das configurações de root/nooxdeploy.
+5. Grava intenção de reload, executa somente `systemctl reload ssh.service` e
+   repete as verificações. A conta ainda está expirada/nologin nesse ponto.
+6. Grava enable-intent e muda somente o shell/expiração de nooxdeploy-ci para
+   o programa restrito e expiração vazia. A senha continua exatamente !; UID,
+   GID, grupos, home e GECOS não mudam. Confere sudo negado novamente.
+7. OpenSSH local usa a chave de cliente NOVA já criada pelo bootstrap, por seu
+   path root 0600, sem copiá-la ou carregá-la no JavaScript. Confere known_hosts
+   público contra o pin independente e conecta apenas a 127.0.0.1:22 com
+   HostKeyAlias do TEST, host key estrita, sem agente/senha/proxy/forwarding.
+   Exige JSON exato com desafio aleatório correspondente e deployment disabled.
+   Só então grava ready. Isso não prova conectividade externa do CI.
+
+O apply ready repetido valida os arquivos/conta e repete o diagnóstico, sem nova
+alteração de conta. O código-fonte usado precisa permanecer em pasta privada
+versionada na VPS para executar --disable ou inspecionar uma interrupção.
+
+## Desativação, falhas e interrupção
+
+`--disable` exige o journal próprio e a identidade/GECOS da preparação. Primeiro
+restaura expiração em 1970-01-02 e shell nologin somente dessa conta. Depois
+verifica bytes, owner, modo e links de todos os arquivos antes de remover
+qualquer nome próprio; remove a pasta pública somente se ela não contiver
+outros arquivos. Recarrega o SSH após confirmar a política anterior e preserva
+o journal terminal disabled. Não depende da privada nem da pública original
+continuarem presentes. Não apaga chaves, dados, conta/grupo, staging anterior ou
+backups. O diretório libexec criado, se necessário, permanece root protegido.
+
+Falha normal tenta essa desativação automaticamente. Arquivos alterados,
+hardlinks desconhecidos, conteúdo parcial ou configuração global divergente
+provocam preservação de evidência e mensagem de recuperação; a tentativa de
+fechar a conta vem antes da limpeza. Não repetir apply sobre journal parcial ou
+disabled e não apagar o journal para contornar a recusa.
+
+SIGKILL/queda pode ocorrer depois de habilitar o diagnóstico e antes de gravar
+ready ou devolver a resposta. Nesse caso o diagnóstico pode continuar acessível,
+com as três barreiras e sem shell geral/sudo/deploy. Usar --disable da mesma
+versão preservada. O administrador conserva seu acesso; como contenção manual
+da conta dedicada pode executar `usermod --shell /usr/sbin/nologin --expiredate
+1970-01-02 nooxdeploy-ci`, sem remover arquivos ou mexer em outras contas.
+
+## Evidência e limites
+
+20 testes adicionais exercitam plan sem escrita, ordem durável, repetição,
+dez falhas por etapa, reload recusado, arquivo desconhecido preservado com conta
+fechada, transação/configuração/serviço/paths recusados, shell sem avaliação e
+parser de unit/SSHD_OPTS. Não usam a chave definitiva.
+
+O teste real em Ubuntu descartável agora usa o MESMO instalador: instala/recarrega
+um daemon próprio em loopback, prova sessão local e recusas de comandos, desativa,
+força falha de reload e mata um processo instalador com SIGKILL após habilitar a
+conta de fixture. Confere que só o diagnóstico funciona nessa interrupção e que
+--disable restaura bloqueio. Preserva tabelas globais exceto a conta nova e não
+usa VPS/Secrets. Apenas a fixture arquiva journals terminais para testar outra
+transação independente; produção não oferece reset automático de journal.
+
+A chamada de reload da fixture sinaliza somente seu daemon. O gate do unit Ubuntu
+é testado com propriedades de fixture; na VPS ele ainda precisa passar --plan.
+O resultado do CI deve ser conferido separadamente. Login externo pelo CI,
+isolamento por Environment/branch, sudo/executor e migração/restauração do TEST
+continuam pendentes. Deploy automático segue desativado.

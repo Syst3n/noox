@@ -1,5 +1,10 @@
 # Validação desta entrega
 
+- Esta revisão acrescenta 20 testes do instalador de diagnóstico SSH e amplia o
+  job Ubuntu para executar install/reload/disable, falha de reload e SIGKILL real.
+  A versão anterior passou 297 testes padrão e 24 cenários Docker no run
+  43336537911. Detalhes em [SSH-DIAGNOSTIC-INSTALL.md](SSH-DIAGNOSTIC-INSTALL.md).
+
 - A conferência real do Secret SSH passou no run 43311591247 e a suíte anterior
   passou 278 testes padrão e 24 cenários Docker no run 43311602729.
   Esta revisão adiciona 19 testes de política/plan SSH e um job de sessões SSH
