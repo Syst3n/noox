@@ -1,0 +1,115 @@
+'use strict';
+// Dedicated disposable Ubuntu 24.04 runner ONLY. Never execute on the VPS.
+const fs = require('node:fs'), path = require('node:path'), os = require('node:os'), net = require('node:net');
+const assert = require('node:assert/strict');
+const { spawn, spawnSync } = require('node:child_process');
+const { once } = require('node:events');
+const { prepareAccount } = require('../prepare-account');
+const { BASE, HOME, ACTIVE_PATHS } = require('../account-layout');
+const { fingerprint } = require('../ssh-host-probe');
+const { planSshAuthorization } = require('../plan-ssh-authorization');
+const { USER, policy, authorizedKey, inspectEffective } = require('../ssh-authorization');
+let phase = 'fixture-gates', daemon, root;
+const env = { PATH: '/usr/sbin:/usr/bin:/sbin:/bin', HOME: '/root', LANG: 'C', LC_ALL: 'C' };
+function run(binary, args, input) { return spawnSync(binary, args, { input, encoding: 'utf8', timeout: 10000, env, maxBuffer: 1024 * 1024 }); }
+function required(binary, args) { const r = run(binary, args); assert.equal(r.status, 0, 'fixture command failed'); return r.stdout; }
+function table(db) { return required('/usr/bin/getent', [db]).split('\n').filter(row => !row.startsWith(USER + ':')).join('\n'); }
+function optional(file) { return fs.existsSync(file) ? fs.readFileSync(file) : null; }
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+async function unusedPort() {
+  const s = net.createServer(); s.listen(0, '127.0.0.1'); await once(s, 'listening'); const port = s.address().port;
+  await new Promise(resolve => s.close(resolve)); return port;
+}
+(async () => {
+  assert.equal(process.getuid(), 0); assert.equal(process.env.GITHUB_ACTIONS, 'true');
+  assert.equal(process.env.NOOX_DISPOSABLE_SSH_TEST, '1');
+  assert.match(fs.readFileSync('/etc/os-release', 'utf8'), /VERSION_ID="24.04"/);
+  assert(!fs.existsSync(BASE)); assert(!fs.existsSync(HOME));
+  for (const p of ACTIVE_PATHS) assert(!fs.existsSync(p));
+  const tables = new Map(['passwd', 'group', 'shadow'].map(db => [db, table(db)]));
+  const globals = new Map(['/etc/ssh/sshd_config', '/etc/sudoers', '/etc/subuid', '/etc/subgid'].map(p => [p, optional(p)]));
+  root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'noox-ssh-system-'))); fs.chmodSync(root, 0o755);
+  const base = path.join(root, 'base'), home = path.join(root, 'home'), dropins = path.join(root, 'sshd_config.d');
+  fs.mkdirSync(base, { mode: 0o755 }); fs.mkdirSync(path.join(base, 'state'), { mode: 0o700 }); fs.mkdirSync(dropins);
+  phase = 'inactive-account';
+  const prepared = await prepareAccount({ base, home }); assert.equal(prepared.uid, 500);
+  await prepareAccount({ base, home, apply: true });
+  for (const name of ['host', 'client', 'other']) required('/usr/bin/ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', path.join(root, name)]);
+  const pub = fs.readFileSync(path.join(root, 'client.pub'), 'utf8'), hostPub = fs.readFileSync(path.join(root, 'host.pub'), 'utf8');
+  const clientPin = fingerprint(pub.split(' ')[1]), hostPin = fingerprint(hostPub.split(' ')[1]);
+  const keys = path.join(base, 'ssh-client-bootstrap'); fs.mkdirSync(keys, { mode: 0o700 });
+  fs.writeFileSync(path.join(keys, 'id_ed25519.pub'), pub, { mode: 0o600 });
+  fs.writeFileSync(path.join(keys, 'setup.json'), JSON.stringify({ version: 1, purpose: 'noox-test-ci-auth-v1', repository: 'Syst3n/noox', user: USER,
+    uid: 500, gid: 500, host: 'test.noox.livesysten.tech', port: 22, hostFingerprint: hostPin, clientFingerprint: clientPin, activation: 'disabled' }), { mode: 0o600 });
+  const port = await unusedPort(), config = path.join(root, 'sshd_config'), command = path.join(root, 'auth-check');
+  const keyfile = path.join(root, 'public-keys/authorized_keys'), dropin = path.join(dropins, 'noox-test-deploy-ci.conf');
+  fs.writeFileSync(config, 'Include ' + dropins + '/*.conf\nHostKey ' + path.join(root, 'host') + '\n' +
+    'Port ' + port + '\nListenAddress 127.0.0.1\nPidFile ' + path.join(root, 'pid') + '\nUsePAM yes\nStrictModes yes\n' +
+    'AuthorizedKeysFile /nonexistent-fixture-key\nPasswordAuthentication yes\nLogLevel ERROR\nSubsystem sftp internal-sftp\n', { mode: 0o600 });
+  phase = 'read-only-preflight';
+  const options = { base, home, config, dropins, hostPublic: path.join(root, 'host.pub'), command, keyfile, dropin, clientPin, hostPin };
+  const before = fs.readFileSync(config), ledger = fs.readFileSync(path.join(base, 'state/account-preparation.json'));
+  assert.equal((await planSshAuthorization(options)).result, 'NOOX_TEST_SSH_AUTHORIZATION_PLAN_READY');
+  assert(fs.readFileSync(config).equals(before)); assert(fs.readFileSync(path.join(base, 'state/account-preparation.json')).equals(ledger));
+  assert(!fs.existsSync(command)); assert(!fs.existsSync(path.dirname(keyfile))); assert(!fs.existsSync(dropin));
+  phase = 'fixture-only-policy';
+  fs.copyFileSync(path.resolve(__dirname, '../ssh-auth-check.sh'), command); fs.chmodSync(command, 0o755);
+  fs.mkdirSync(path.dirname(keyfile), { mode: 0o755 });
+  fs.writeFileSync(keyfile, authorizedKey(pub, clientPin, command), { mode: 0o644 });
+  fs.writeFileSync(dropin, policy(command, keyfile), { mode: 0o600 });
+  if (!fs.existsSync('/run/sshd')) fs.mkdirSync('/run/sshd', { mode: 0o755 });
+  required('/usr/sbin/sshd', ['-t', '-f', config]);
+  inspectEffective(required('/usr/sbin/sshd', ['-T', '-f', config, '-C', 'user=' + USER + ',host=localhost,addr=127.0.0.1']), command, keyfile);
+  const hostLine = '[127.0.0.1]:' + port + ' ' + hostPub.trim().split(/\s+/).slice(0, 2).join(' ') + '\n';
+  const known = path.join(root, 'known_hosts'); fs.writeFileSync(known, hostLine, { mode: 0o600 });
+  daemon = spawn('/usr/sbin/sshd', ['-D', '-e', '-f', config], { env, stdio: 'ignore' });
+  for (let i = 0; i < 30; i++) {
+    assert.equal(daemon.exitCode, null);
+    const ready = await new Promise(resolve => { const s = net.connect(port, '127.0.0.1'); s.once('connect', () => { s.destroy(); resolve(true); }); s.once('error', () => resolve(false)); });
+    if (ready) break; await wait(100);
+  }
+  const args = ['-F', '/dev/null', '-p', String(port), '-i', path.join(root, 'client'),
+    '-o', 'IdentityAgent=none', '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
+    '-o', 'UserKnownHostsFile=' + known, '-o', 'GlobalKnownHostsFile=/dev/null', '-o', 'PasswordAuthentication=no',
+    '-o', 'KbdInteractiveAuthentication=no', '-o', 'ControlPath=none', '-o', 'ConnectTimeout=3'];
+  const target = USER + '@127.0.0.1', nonce = 'a'.repeat(32), diagnostic = 'noox-test-auth-check ' + nonce;
+  const ssh = (original, extra = [], prefix = args) => run('/usr/bin/ssh', [...prefix, ...extra, target, ...(original === undefined ? [] : [original])]);
+  phase = 'expired-account-refused'; assert.equal(ssh(diagnostic).status, 255);
+  phase = 'fixture-only-account-enable';
+  required('/usr/sbin/usermod', ['--shell', '/bin/sh', '--expiredate', '', USER]);
+  const shadow = required('/usr/bin/getent', ['shadow', USER]).trim().split(':'); assert.equal(shadow[1], '!'); assert.equal(shadow[7], '');
+  phase = 'authenticated-session';
+  const ok = ssh(diagnostic); assert.equal(ok.status, 0, 'diagnostic authentication failed');
+  assert.deepEqual(JSON.parse(ok.stdout), { result: 'NOOX_TEST_SSH_AUTHENTICATED', challenge: nonce, uid: 500, deployment: 'disabled' });
+  phase = 'commands-refused';
+  const sentinel = path.join(root, 'MUST_NOT_EXIST');
+  for (const original of [undefined, '/bin/sh', 'touch ' + sentinel, 'noox-test-deploy', 'sudo -n true', 'scp -t ' + sentinel, diagnostic + ';touch ' + sentinel]) {
+    const r = ssh(original, ['-T']); assert.equal(r.status, 1); assert.equal(r.stdout, '');
+  }
+  assert(!fs.existsSync(sentinel));
+  phase = 'subsystem-pty-forwarding-refused';
+  assert.equal(ssh('sftp', ['-s']).status, 1);
+  assert.notEqual(ssh(diagnostic, ['-tt']).status, 0);
+  assert.equal(ssh(undefined, ['-N', '-o', 'ExitOnForwardFailure=yes', '-R', '127.0.0.1:0:127.0.0.1:9']).status, 255);
+  assert.equal(ssh(undefined, ['-W', '127.0.0.1:9']).status, 255);
+  phase = 'wrong-key-host-refused';
+  const otherArgs = [...args]; otherArgs[otherArgs.indexOf('-i') + 1] = path.join(root, 'other');
+  assert.equal(ssh(diagnostic, [], otherArgs).status, 255);
+  const wrongKnown = path.join(root, 'wrong_known_hosts');
+  fs.writeFileSync(wrongKnown, '[127.0.0.1]:' + port + ' ' + fs.readFileSync(path.join(root, 'other.pub'), 'utf8'));
+  assert.equal(ssh(diagnostic, ['-o', 'UserKnownHostsFile=' + wrongKnown], args.filter((x, i) => x !== 'UserKnownHostsFile=' + known && !(x === '-o' && args[i + 1] === 'UserKnownHostsFile=' + known))).status, 255);
+  phase = 'sudo-and-preservation';
+  const denied = run('/usr/bin/sudo', ['--non-interactive', '--list', '--other-user', USER]);
+  assert.match((denied.stdout + denied.stderr).trim(), /^User nooxdeploy-ci is not allowed to run sudo on [A-Za-z0-9_.-]+\.$/);
+  assert.notEqual(run('/usr/bin/setpriv', ['--reuid', '500', '--regid', '500', '--clear-groups', '--', '/usr/bin/sudo', '-n', '/usr/bin/true']).status, 0);
+  for (const [db, bytes] of tables) assert.equal(table(db), bytes);
+  for (const [file, bytes] of globals) assert.deepEqual(optional(file), bytes);
+  assert(fs.readFileSync(config).equals(before)); assert(fs.readFileSync(path.join(base, 'state/account-preparation.json')).equals(ledger));
+  for (const file of ACTIVE_PATHS) assert(!fs.existsSync(file));
+  assert(!fs.existsSync(BASE)); assert(!fs.existsSync(HOME));
+  console.log('NOOX_DISPOSABLE_SSH_AUTHORIZATION_REAL_OK: strict host/client authentication, challenge, expired account refusal, shell/deploy/subsystem/PTY/forwarding refusal, sudo denied, global and legacy state preserved; fixture only');
+})().catch(() => { console.error('NOOX_DISPOSABLE_SSH_AUTHORIZATION_REAL_FAILED phase=' + phase); process.exitCode = 1; })
+  .finally(async () => {
+    if (daemon?.pid && daemon.exitCode === null) { const exited = once(daemon, 'exit'); daemon.kill('SIGTERM'); await exited; }
+    if (root) fs.rmSync(root, { recursive: true, force: true });
+  });

@@ -1,5 +1,10 @@
 # Validação desta entrega
 
+- A conferência real do Secret SSH passou no run 43311591247 e a suíte anterior
+  passou 278 testes padrão e 24 cenários Docker no run 43311602729.
+  Esta revisão adiciona 19 testes de política/plan SSH e um job de sessões SSH
+  reais em Ubuntu descartável. [SSH-AUTHORIZATION.md](SSH-AUTHORIZATION.md).
+
 - A revisão anterior passou 273 testes padrão, 24 cenários Docker, HTTP/guard,
   pacote inativo e fixture real de conta no CI run 43306219148.
   Esta revisão acrescenta cinco testes da conferência de identidade do cliente.

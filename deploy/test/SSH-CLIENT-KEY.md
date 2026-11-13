@@ -82,6 +82,11 @@ vem de uma Variable autoconsistente: ele é derivado da privada real no runner e
 comparado ao valor independente fixado no código. Isso ainda não é login ou
 autorização SSH. O resultado do primeiro run deve ser verificado separadamente.
 
+O run real 43311591247 passou, com o fingerprint do cliente acima e resultado
+NOOX_TEST_CI_SSH_IDENTITY_VERIFIED. [SSH-AUTHORIZATION.md](SSH-AUTHORIZATION.md)
+prepara agora a consulta local de compatibilidade e os testes descartáveis da
+autorização de diagnóstico, mantendo o acesso e o deploy inativos na VPS.
+
 ## Falha, repetição e backup
 
 Pasta ou configuração GitHub preexistente provoca recusa, sem rotação/sobrescrita.
