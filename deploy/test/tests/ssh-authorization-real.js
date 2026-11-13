@@ -12,7 +12,7 @@ const { configSnapshot } = require('../plan-ssh-authorization');
 const { installDiagnostic, localProbe } = require('../install-ssh-diagnostic');
 const { validateServiceUnit } = require('../ssh-system-service');
 const { USER, policy, authorizedKey, inspectEffective } = require('../ssh-authorization');
-let phase = 'fixture-gates', daemon, root, serverLog, sessionStatus;
+let phase = 'fixture-gates', daemon, root, serverLog, sessionStatus, unitDiagnostic;
 const env = { PATH: '/usr/sbin:/usr/bin:/sbin:/bin', HOME: '/root', LANG: 'C', LC_ALL: 'C' };
 function run(binary, args, input) { return spawnSync(binary, args, { input, encoding: 'utf8', timeout: 10000, env, maxBuffer: 1024 * 1024 }); }
 function required(binary, args) { const r = run(binary, args); assert.equal(r.status, 0, 'fixture command failed'); return r.stdout; }
@@ -41,7 +41,14 @@ async function unusedPort() {
     '--property=LoadState,ActiveState,CanReload,DropInPaths,Environment,FragmentPath,ExecStart,ExecReload']).trimEnd().split('\n')) {
     const index = line.indexOf('='); properties[line.slice(0, index)] = line.slice(index + 1);
   }
-  assert.match(validateServiceUnit(fs.readFileSync(properties.FragmentPath, 'utf8'), fs.readFileSync('/etc/default/ssh', 'utf8'),
+  const unitText = fs.readFileSync(properties.FragmentPath, 'utf8'), defaultsText = fs.readFileSync('/etc/default/ssh', 'utf8');
+  unitDiagnostic = { fixtureOnly: true, loaded: properties.LoadState === 'loaded', canReload: properties.CanReload === 'yes',
+    noDropins: properties.DropInPaths === '', noEnvironment: properties.Environment === '',
+    emptyOptions: defaultsText.split('\n').filter(l => l.trim() && !l.trim().startsWith('#')).every(l => /^SSHD_OPTS=(?:""|'')?$/.test(l)),
+    unitExecLines: unitText.split('\n').filter(l => /^Exec/.test(l)),
+    startArguments: [...(properties.ExecStart || '').matchAll(/argv\[\]=([^;]+?) ;/g)].map(m => m[1]),
+    reloadArguments: [...(properties.ExecReload || '').matchAll(/argv\[\]=([^;]+?) ;/g)].map(m => m[1]) };
+  assert.match(validateServiceUnit(unitText, defaultsText,
     { ...properties, ActiveState: 'active' }), /^[a-f0-9]{64}$/);
   // AuthorizedKeysFile StrictModes checks every ancestor, including /tmp.
   // Use a private fixture under root-owned /run, never a world-writable ancestor.
@@ -167,8 +174,9 @@ installDiagnostic({...options,mode:'apply',probe:()=>{throw Error('PROBE_MUST_NO
   assert(!fs.existsSync(BASE)); assert(!fs.existsSync(HOME));
   console.log('NOOX_DISPOSABLE_SSH_AUTHORIZATION_REAL_OK: transactional install/reload/disable, real authentication and restrictions, restricted login shell, failed reload rollback, SIGKILL recovery, sudo denied, global and legacy state preserved; fixture only');
 })().catch(error => {
-  const code = /^(SSH_AUTH|ACCOUNT)_[A-Z_]+$/.test(error?.message) ? error.message : 'FIXTURE_ASSERTION_FAILED';
+  const code = /^(SSH_AUTH|SSH_INSTALL|ACCOUNT)_[A-Z_]+$/.test(error?.message) ? error.message : 'FIXTURE_ASSERTION_FAILED';
   console.error('NOOX_DISPOSABLE_SSH_AUTHORIZATION_REAL_FAILED phase=' + phase + ' code=' + code); process.exitCode = 1;
+  if (phase === 'packaged-service-format') console.error(JSON.stringify(unitDiagnostic || { fixtureOnly: true, metadataUnavailable: true }));
   if (phase === 'authenticated-session') {
     const log = serverLog && fs.existsSync(serverLog) ? fs.readFileSync(serverLog, 'utf8') : '';
     console.error(JSON.stringify({ fixtureOnly: true, sessionStatus, badModes: /bad ownership|bad modes/i.test(log),
