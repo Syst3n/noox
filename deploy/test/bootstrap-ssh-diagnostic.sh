@@ -4,7 +4,7 @@ set -Eeuo pipefail
 umask 077
 readonly NOOX_DIAGNOSTIC_OWNER=0
 readonly NOOX_DIAGNOSTIC_BASE=/opt/noox-test-deploy
-readonly NOOX_DIAGNOSTIC_SOURCE=0f6e940c45ee6e1eeaecc96c4ffad5109952931a
+readonly NOOX_DIAGNOSTIC_SOURCE=f528ce4cf821be9c37ead9bfcf7c9de60a4463c8
 readonly NOOX_DIAGNOSTIC_GH="$NOOX_DIAGNOSTIC_BASE/tools/gh-2.103.3/bin/gh"
 readonly NOOX_DIAGNOSTIC_NODE="$NOOX_DIAGNOSTIC_BASE/tools/node-v22.23.5-linux-x64/bin/node"
 readonly NOOX_DIAGNOSTIC_AUTH="$NOOX_DIAGNOSTIC_BASE/github-bootstrap-auth"
@@ -32,7 +32,7 @@ safe_dir "$NOOX_DIAGNOSTIC_AUTH" 700
 safe_file "$NOOX_DIAGNOSTIC_AUTH/hosts.yml" 600
 readonly NOOX_DIAGNOSTIC_MANIFEST=$(cat <<'FILES'
 cca215c9486e227188af49e4565df646f7ca7f5b33cbf1cbaf95a5d32deee5d4 install-ssh-diagnostic.js
-ce2949aa6b8ab969c2a49cf5affffb83e5d93935601bd063ad145a36474fc5cd ssh-system-service.js
+0a307efd2fecfb4ba173c96e7842a774cb56171f3706b424cd76322ec09e212b ssh-system-service.js
 861fc5cb1f34be05d3d5e88962d9bf4f00a74421e9a4b2525f8c9135a6b6ce9a ssh-auth-shell.sh
 11d81d435fffbf05f3d3f821af8f55fc8418597b1bd68dbccfc72a637e55ed6b ssh-auth-check.sh
 e0d741766dbf8336ef83521da756697b1b01b1ddf6122cb68598b495c26d5e24 plan-ssh-authorization.js

@@ -14,11 +14,11 @@ function scenario(fn) {
     const sources = Object.fromEntries(manifest.map(([, name]) => [name, fs.readFileSync(path.join(sourceRoot, name)).toString('base64')]));
     const db = path.join(root, 'sources.json'); fs.writeFileSync(db, JSON.stringify(sources));
     const fake = body => '#!' + process.execPath + '\n' + body;
-    fs.writeFileSync(path.join(base, 'tools/gh-2.103.3/bin/gh'), fake(`const fs=require('fs'),a=process.argv.slice(2);if(process.env.GH_TOKEN||process.env.GH_DEBUG||process.env.NODE_OPTIONS)process.exit(90);const m=/^repos\\/Syst3n\\/noox\\/contents\\/deploy\\/test\\/([^?]+)\\?ref=0f6e940c45ee6e1eeaecc96c4ffad5109952931a$/.exec(a[1]);if(a[0]!=='api'||!m||a.slice(2).join(' ')!=='--jq .content')process.exit(91);console.log(JSON.parse(fs.readFileSync(${JSON.stringify(db)}))[m[1]]);`), { mode: 0o700 });
+    fs.writeFileSync(path.join(base, 'tools/gh-2.103.3/bin/gh'), fake(`const fs=require('fs'),a=process.argv.slice(2);if(process.env.GH_TOKEN||process.env.GH_DEBUG||process.env.NODE_OPTIONS)process.exit(90);const m=/^repos\\/Syst3n\\/noox\\/contents\\/deploy\\/test\\/([^?]+)\\?ref=f528ce4cf821be9c37ead9bfcf7c9de60a4463c8$/.exec(a[1]);if(a[0]!=='api'||!m||a.slice(2).join(' ')!=='--jq .content')process.exit(91);console.log(JSON.parse(fs.readFileSync(${JSON.stringify(db)}))[m[1]]);`), { mode: 0o700 });
     fs.writeFileSync(path.join(base, 'tools/node-v22.23.5-linux-x64/bin/node'), fake(`const fs=require('fs');if(process.env.GH_TOKEN||process.env.NODE_OPTIONS)process.exit(90);const f=${JSON.stringify(state)},s=JSON.parse(fs.readFileSync(f));s.push(process.argv.slice(2));fs.writeFileSync(f,JSON.stringify(s));console.log('DISPOSABLE_NODE_CALLED');`), { mode: 0o700 });
     const script = path.join(root, 'bootstrap.sh');
     fs.writeFileSync(script, source.replace('readonly NOOX_DIAGNOSTIC_OWNER=0', 'readonly NOOX_DIAGNOSTIC_OWNER=' + process.getuid()).replace('readonly NOOX_DIAGNOSTIC_BASE=/opt/noox-test-deploy', 'readonly NOOX_DIAGNOSTIC_BASE=' + base));
-    const bundle = path.join(base, 'tools/ssh-diagnostic-0f6e940c45ee6e1eeaecc96c4ffad5109952931a');
+    const bundle = path.join(base, 'tools/ssh-diagnostic-f528ce4cf821be9c37ead9bfcf7c9de60a4463c8');
     const run = mode => spawnSync('/bin/bash', [script, mode], { encoding: 'utf8', env: { ...process.env, GH_TOKEN: 'DISPOSABLE', GH_DEBUG: 'api', NODE_OPTIONS: '' } });
     fn({ root, base, bundle, db, state, run });
   } finally { fs.rmSync(root, { recursive: true, force: true }); }

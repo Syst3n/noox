@@ -5,7 +5,7 @@ const { execFileSync, spawnSync } = require('node:child_process');
 const { installDiagnostic } = require('../install-ssh-diagnostic');
 const { configSnapshot, trustedDir } = require('../plan-ssh-authorization');
 const { fingerprint } = require('../ssh-host-probe');
-const { validateServiceUnit } = require('../ssh-system-service');
+const { validateServiceUnit, parseServiceProperties } = require('../ssh-system-service');
 async function scenario(fn) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'noox-ssh-install-'))), owner = process.getuid();
   try {
@@ -119,6 +119,11 @@ test('Ubuntu service gate accepts packaged defaults and refuses alternate comman
     ExecStart: '{ path=/usr/sbin/sshd ; argv[]=/usr/sbin/sshd -D $SSHD_OPTS ; }',
     ExecReload: '{ argv[]=/usr/sbin/sshd -t ; } ; { argv[]=/bin/kill -HUP $MAINPID ; }' };
   assert.match(validateServiceUnit(unit, 'SSHD_OPTS=\n', p), /^[a-f0-9]{64}$/);
+  const serialized = Object.entries(p).filter(([key]) => key !== 'ExecReload').map(([key, value]) => key + '=' + value).join('\n') +
+    '\nExecReload={ argv[]=/usr/sbin/sshd -t ; }\nExecReload={ argv[]=/bin/kill -HUP $MAINPID ; }\n';
+  assert.match(validateServiceUnit(unit, 'SSHD_OPTS=\n', parseServiceProperties(serialized)), /^[a-f0-9]{64}$/);
+  assert.throws(() => parseServiceProperties(serialized + 'ActiveState=inactive\n'));
+  assert.throws(() => validateServiceUnit(unit, 'SSHD_OPTS=\n', parseServiceProperties(serialized + 'ExecReload={ argv[]=/unreviewed ; }\n')));
   for (const opts of [{ ActiveState: 'inactive' }, { DropInPaths: '/custom' }, { Environment: 'SSHD_OPTS=-f /custom' }, { ExecStart: '{ argv[]=/usr/sbin/sshd -D -f /custom ; }' }])
     assert.throws(() => validateServiceUnit(unit, 'SSHD_OPTS=\n', { ...p, ...opts }));
   assert.throws(() => validateServiceUnit(unit, 'SSHD_OPTS="-o ForceCommand=none"\n', p));

@@ -56,7 +56,7 @@ alteração de conta. O código-fonte usado precisa permanecer em pasta privada
 versionada na VPS para executar --disable ou inspecionar uma interrupção.
 
 `bootstrap-ssh-diagnostic.sh --plan|--apply|--disable` baixa 11 arquivos do commit
-imutável `0f6e940c45ee6e1eeaecc96c4ffad5109952931a`, confere cada SHA-256 e
+imutável `f528ce4cf821be9c37ead9bfcf7c9de60a4463c8`, confere cada SHA-256 e
 preserva a pasta root 0700 `tools/ssh-diagnostic-<commit>` com arquivos 0600.
 Em chamadas seguintes reconfere inventário/owner/modos/hashes sem substituir
 conteúdo. Recusa fonte alterada, symlink, arquivos extras ou recuperação sem

@@ -10,7 +10,7 @@ const { fingerprint } = require('../ssh-host-probe');
 const { planSshAuthorization } = require('../plan-ssh-authorization');
 const { configSnapshot } = require('../plan-ssh-authorization');
 const { installDiagnostic, localProbe } = require('../install-ssh-diagnostic');
-const { validateServiceUnit } = require('../ssh-system-service');
+const { validateServiceUnit, parseServiceProperties } = require('../ssh-system-service');
 const { USER, policy, authorizedKey, inspectEffective } = require('../ssh-authorization');
 let phase = 'fixture-gates', daemon, root, serverLog, sessionStatus, unitDiagnostic;
 const env = { PATH: '/usr/sbin:/usr/bin:/sbin:/bin', HOME: '/root', LANG: 'C', LC_ALL: 'C' };
@@ -36,11 +36,8 @@ async function unusedPort() {
   const globals = new Map(['/etc/ssh/sshd_config', '/etc/sudoers', '/etc/subuid', '/etc/subgid'].map(p => [p, optional(p)]));
   phase = 'packaged-service-format';
   // Read-only native systemd metadata: never start/reload the global service.
-  const properties = {};
-  for (const line of required('/usr/bin/systemctl', ['show', 'ssh.service', '--no-pager',
-    '--property=LoadState,ActiveState,CanReload,DropInPaths,Environment,FragmentPath,ExecStart,ExecReload']).trimEnd().split('\n')) {
-    const index = line.indexOf('='); properties[line.slice(0, index)] = line.slice(index + 1);
-  }
+  const properties = parseServiceProperties(required('/usr/bin/systemctl', ['show', 'ssh.service', '--no-pager',
+    '--property=LoadState,ActiveState,CanReload,DropInPaths,Environment,FragmentPath,ExecStart,ExecReload']));
   const unitText = fs.readFileSync(properties.FragmentPath, 'utf8'), defaultsText = fs.readFileSync('/etc/default/ssh', 'utf8');
   unitDiagnostic = { fixtureOnly: true, loaded: properties.LoadState === 'loaded', canReload: properties.CanReload === 'yes',
     noDropins: properties.DropInPaths === '', noEnvironment: properties.Environment === '',
