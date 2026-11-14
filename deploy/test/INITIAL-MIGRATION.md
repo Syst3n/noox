@@ -92,3 +92,21 @@ GitHub e prova do snapshot são seams, com assinatura Ed25519 real descartável.
 A prova Python/root dos dados e o ensaio GHCR na VPS são evidências separadas.
 Não se declara teste de queda de energia ou garantia contra uso concorrente do
 legado; a janela manual continua necessária.
+
+## Fonte fixada e comando de recuperação
+
+`bootstrap-initial-migration.sh --apply` confere 14 arquivos do commit
+`98a00ecac709fb2bfc0adc1d0e2cb05fa565f73c`, mantém a fonte privada em
+`tools/initial-migration-<commit>`, imprime o comando root de recuperação e
+executa plan antes de apply. Não altera o Node do sistema ou instala pacotes.
+
+Para recuperar usando a fonte retida e conferida:
+
+```sh
+/opt/noox-test-deploy/tools/node-v22.23.5-linux-x64/bin/node \
+  /opt/noox-test-deploy/tools/initial-migration-98a00ecac709fb2bfc0adc1d0e2cb05fa565f73c/initial-migration-adapter.js --recover
+```
+
+O bootstrap também aceita --recover, sem baixar código se a fonte não existir;
+assim não depende do GitHub para recuperar uma instalação já iniciada. Código
+retido diferente é preservado e recusado, nunca sobrescrito.
