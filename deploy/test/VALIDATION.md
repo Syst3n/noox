@@ -1,5 +1,11 @@
 # Validação desta entrega
 
+- A fonte V2 passou no CI 43549049291: 356 testes padrão, 24 cenários Docker e
+  fixtures Ubuntu de conta/SSH, incluindo instalação/reuso/desativação, sessão
+  restrita real e SIGKILL/recuperação com históricos preservados. O bootstrap
+  adiciona três testes de fonte/checksums, recuperação sem auth e não sobrescrita.
+  Instalação V2 na VPS e acesso externo do CI continuam pendentes.
+
 - O proprietário confirmou a sonda corrigida na VPS: todas as etapas concluídas,
   nenhuma falha, baseline restaurado e conta inalterada. Esta revisão prepara a
   instalação V2 em journal novo e auditoria sanitizada, exigindo essa evidência

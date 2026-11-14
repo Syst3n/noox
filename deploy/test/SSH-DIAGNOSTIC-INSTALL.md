@@ -313,3 +313,19 @@ service digest diferente, auditoria prévia desconhecida, evento durável sem
 vazamento, evidência alterada antes de ready e contenção diante de histórico/audit
 corrompidos. A fixture Ubuntu deve conferir sessão real, recusa de shell, journal
 separado, preservação dos três históricos e desativação após SIGKILL.
+
+
+bootstrap-ssh-diagnostic-v2.sh fixa 13 fontes do commit
+85fc265e5852bd06057ddc9953554a588cdb2163. Confere SHA-256, owner, modo,
+links e inventário e preserva tools/ssh-diagnostic-v2-<commit> root 0700, com
+arquivos 0600. Apply executa plan antes de apply; a conferência sob lock continua
+obrigatória. A saída informa a fonte e o comando local --disable para recuperação.
+Fonte existente é reconferida, nunca sobrescrita. --disable com fonte preservada
+não precisa de gh/perfil GitHub; esses recursos são exigidos apenas no download.
+Três testes conferem todos os pins, plan antes de apply, modos, fonte retida,
+recuperação sem auth e recusa/preservação de conteúdo desconhecido.
+
+O CI 43549049291 aprovou a fonte V2: 356 testes padrão, 24 cenários Docker,
+fixtures de conta e SSH Ubuntu, sessão restrita e recuperação após SIGKILL.
+O CI do bootstrap deve ser consultado separadamente. A instalação V2 na VPS ainda
+aguarda execução pelo proprietário; isso não comprova acesso externo do CI.
