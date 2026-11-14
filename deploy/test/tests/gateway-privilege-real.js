@@ -85,7 +85,8 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
  for(const p of targets.filter(p=>p!==AUTH))assert(!fs.existsSync(p));
  for(const [p,b] of globals)assert(fs.readFileSync(p).equals(b));
  console.log('NOOX_DISPOSABLE_GATEWAY_PRIVILEGE_OK: versioned upgrade preserves previous runtime; real SSH UID500 -> exact sudo -> UID0 nonce, no argument/shell/Docker access, NOLOG_INPUT with log_input enabled, disable restores diagnostic; no VPS/data/container mutation');
-})().catch(e=>{console.error(JSON.stringify({result:'NOOX_DISPOSABLE_GATEWAY_PRIVILEGE_FAILED',phase,code:/^GATEWAY_INSTALL_[A-Z_]+$/.test(e.message)?e.message:'FIXTURE_ASSERTION_FAILED',
+})().catch(e=>{console.error(JSON.stringify({result:'NOOX_DISPOSABLE_GATEWAY_PRIVILEGE_FAILED',phase,code:/^(GATEWAY_(INSTALL|UPGRADE)_[A-Z_]+|DEPLOY_BUSY|UNSAFE_LOCK_[A-Z_]+)$/.test(e.message)?e.message:'FIXTURE_ASSERTION_FAILED',
+ ...(e.gatewayUpgradeReport?{upgrade:e.gatewayUpgradeReport}:{}),
  ...(e.gatewayInstallReport?{installation:e.gatewayInstallReport}:{}),nativeFailure,errorType:e.name,errorCode:e.code,
  nodeInfo:owned&&fs.existsSync(BASE+'/tools/node-v22.23.5-linux-x64/bin/node')?(()=>{const p=BASE+'/tools/node-v22.23.5-linux-x64/bin/node',s=fs.lstatSync(p);return {uid:s.uid,mode:(s.mode&0o777).toString(8),links:s.nlink,canonical:fs.realpathSync(p)===p,version:run(p,['--version']).stdout.trim(),controller:process.versions.node}})():undefined,
  sites:[...String(e.stack||'').matchAll(/gateway-privilege-real\.js:(\d+):(\d+)/g)].map(m=>m[1])}));process.exitCode=1})
