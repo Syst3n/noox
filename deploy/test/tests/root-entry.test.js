@@ -25,6 +25,12 @@ test('root handler binds sudo identity, canonical stdin and explicit metadata cr
   const { f, calls, options } = setup();
   assert.deepEqual(await handleRequest(options), f.result); assert.deepEqual(calls, ['account', 'runtime', 'deploy']);
 });
+test('root request accepts the extended CI token and passes it only to the private runtime',async()=>{
+ const {f,options}=setup(),token='ghs_'+('A.b-c_'.repeat(62))+'Z';options.input.destroy();
+ options.input=Readable.from([require('../request-protocol').encodeFrame(f.req,f.receipt,f.signature,token)]);
+ options.makeRuntime=(receipt,signature,credentials)=>{assert.equal(credentials.metadataToken,token);return {}};
+ options.perform=async()=>f.result;assert.deepEqual(await handleRequest(options),f.result);
+});
 
 test('unexpected caller and root arguments are rejected before reading input or looking up accounts', async () => {
   for (const change of [{ uid: 1001 }, { argv: ['--enable'] }, { caller: {} },

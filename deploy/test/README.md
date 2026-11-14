@@ -5,8 +5,10 @@ executor root versionado. A migração inicial e o gateway restrito foram
 instalados pelo proprietário. A consulta externa do GitHub Actions confirmou
 UID root/chamador 500 e o runtime `879fd7f86d3524dca13c0701fcda3f057ba73720`:
 [execução de prontidão](https://github.com/Syst3n/noox/actions/runs/43644692646).
-A primeira implantação automática ainda será verificada após integrar este PR
-na branch `test`. MAIN não faz parte deste fluxo.
+A primeira tentativa automática parou antes de acessar a VPS porque o token
+real do GitHub excedeu o limite histórico do cliente. A correção e a atualização
+do runtime estão em [TOKEN-COMPATIBILITY.md](TOKEN-COMPATIBILITY.md); o deploy
+de ponta a ponta ainda precisa ser comprovado. MAIN não faz parte deste fluxo.
 
 ## Fluxo cotidiano
 

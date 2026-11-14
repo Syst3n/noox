@@ -2,7 +2,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {dockerClient}=require('../docker-client');
-const TOKEN='ghs_DisposableRegistryFixtureNotReal',IMAGE='ghcr.io/syst3n/noox-test@sha256:'+'a'.repeat(64);
+const TOKEN='ghs_'+('A.b-c_'.repeat(62))+'Z',IMAGE='ghcr.io/syst3n/noox-test@sha256:'+'a'.repeat(64);
 async function fixture(fn){const base=fs.mkdtempSync(path.join(os.tmpdir(),'noox-docker-client-'));fs.chmodSync(base,0o700);
  try{for(const d of ['tools','docker-runtime-empty'])fs.mkdirSync(path.join(base,d),{mode:0o700});await fn(base)}finally{fs.rmSync(base,{recursive:true,force:true})}}
 test('registry token is in a private pull-only config, absent from argv/env, removed after operation',()=>fixture(async base=>{

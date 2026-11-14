@@ -1,0 +1,34 @@
+name: NOOX TEST - Temporary CI token compatibility check
+on:
+  push:
+    branches: [codex/noox-test-ci-token-compat]
+    paths: ['.github/workflows/noox-ci-token-check.yml', 'deploy/test/github-metadata.js']
+permissions:
+  contents: read
+  actions: read
+  packages: read
+jobs:
+  inspect-token-metadata:
+    if: github.repository == 'Syst3n/noox' && github.repository_id == '1452151080' && github.ref == 'refs/heads/codex/noox-test-ci-token-compat'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Inspect only token shape and verify read access without printing credentials
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node - <<'NODE'
+          const t=process.env.GH_TOKEN;
+          require('./deploy/test/github-metadata').validateMetadataToken(t);
+          console.log(JSON.stringify({result:'NOOX_TEST_CI_TOKEN_SHAPE',present:typeof t==='string'&&t.length>0,
+            length:t?.length,ascii:typeof t==='string'&&/^[\x21-\x7e]+$/.test(t),
+            legacyPattern:typeof t==='string'&&/^[A-Za-z0-9_]{20,255}$/.test(t),
+            alphanumericUnderscore:typeof t==='string'&&/^[A-Za-z0-9_]+$/.test(t),
+            jwtCharacters:typeof t==='string'&&/^[A-Za-z0-9_.-]+$/.test(t)}));
+          NODE
+          gh api --hostname github.com repos/Syst3n/noox --jq '{repository: .full_name}'

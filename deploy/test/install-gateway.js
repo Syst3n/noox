@@ -127,7 +127,9 @@ async function installGateway({mode='plan',commit,base=BASE,owner=0,source=__dir
    for(const name of ['manifest.json',...FILES.map(n=>'runtime/'+n)]){const fd=fs.openSync(path.join(packageRoot,name),'r');try{fs.fsyncSync(fd)}finally{fs.closeSync(fd)}}
    sync(packageRoot+'/runtime');sync(packageRoot);fs.renameSync(packageRoot,destination);sync(releases);fs.rmdirSync(temporary);
   }readBundle(destination,commit,owner);
-  for(const name of ['github-runtime-empty','docker-runtime-empty','gateway-input']){const p=base+'/'+name;if(!exists(p)){fs.mkdirSync(p,{mode:0o700});fs.chmodSync(p,0o700)}directory(p,owner,0o700);if(fs.readdirSync(p).length)deny('GATEWAY_INSTALL_CLIENT_CONFIG_REJECTED')}
+  for(const name of ['github-runtime-empty','docker-runtime-empty','gateway-input']){const p=base+'/'+name;if(!exists(p)){fs.mkdirSync(p,{mode:0o700});fs.chmodSync(p,0o700)}directory(p,owner,0o700);
+   const names=fs.readdirSync(p);if(name==='gateway-input'&&names.join(',')==='deploy.lock')file(p+'/deploy.lock',owner,0o600,0);
+   else if(names.length)deny('GATEWAY_INSTALL_CLIENT_CONFIG_REJECTED')}
   journal={version:1,purpose:'noox-test-gateway-installation-v1',releaseCommit:commit,user:'nooxdeploy-ci',uid:500,gid:500,phase:'preparing',policyHash:beforePolicy,
    artifacts:Object.fromEntries(entries.map(e=>[e.path,digest(e.bytes)]))};save(journal);await point('prepared');
   try{

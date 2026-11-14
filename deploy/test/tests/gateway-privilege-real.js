@@ -3,11 +3,12 @@
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),net=require('node:net'),crypto=require('node:crypto'),assert=require('node:assert/strict');
 const {spawn,spawnSync}=require('node:child_process'),{once}=require('node:events');
 const {installGateway,localProbe}=require('../install-gateway'),{FILES}=require('../gateway-bundle');
+const {upgradeGateway,PREVIOUS,PREVIOUS_FILES}=require('../upgrade-gateway');
 const {policy,authorizedKey}=require('../ssh-authorization'),{fingerprint}=require('../ssh-host-probe');
 const BASE='/opt/noox-test-deploy',HOME='/var/lib/nooxdeploy-ci',AUTH='/usr/local/libexec/noox-test-auth-check',SHELL='/usr/local/libexec/noox-test-auth-shell';
 const targets=['/usr/local/sbin/noox-test-deploy-v3','/usr/local/libexec/noox-test-ssh-command',AUTH,'/usr/local/libexec/noox-test-auth-check-diagnostic','/etc/sudoers.d/noox-test-deploy-ci'];
 const ENV={PATH:'/usr/sbin:/usr/bin:/sbin:/bin',HOME:'/root',LANG:'C',LC_ALL:'C'};
-const commit='a'.repeat(40);let root,daemon,logPolicy,owned=false,userCreated=false,phase='gates',nativeFailure;
+const commit='a'.repeat(40);let root,daemon,logPolicy,optMode,owned=false,userCreated=false,phase='gates',nativeFailure;
 function run(bin,args,input){return spawnSync(bin,args,{input,encoding:'utf8',timeout:20000,maxBuffer:1048576,env:ENV})}
 function must(bin,args,input){const r=run(bin,args,input);if(r.status!==0){const details=bin==='/usr/sbin/visudo'?run(bin,args.filter(a=>a!=='--quiet')):r;
  nativeFailure={binary:path.basename(bin),status:r.status,
@@ -21,6 +22,10 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
  assert.match(fs.readFileSync('/etc/os-release','utf8'),/VERSION_ID="24.04"/);assert(!fs.existsSync(BASE));assert(!fs.existsSync(HOME));
  for(const p of [...targets,SHELL])assert(!fs.existsSync(p));assert.equal(run('/usr/bin/id',['nooxdeploy-ci']).status,1);
  const globals=new Map(['/etc/ssh/sshd_config','/etc/sudoers'].map(p=>[p,fs.readFileSync(p)]));
+ // Hosted setup-node leaves /opt world-writable. This disposable fixture models
+ // the owner's confirmed root:root 0755 ancestor and restores its original mode.
+ assert.equal(fs.realpathSync('/opt'),'/opt');assert.equal(fs.statSync('/opt').uid,0);
+ optMode=fs.statSync('/opt').mode&0o777;fs.chmodSync('/opt',0o755);
  root=fs.mkdtempSync('/run/noox-gateway-privilege-');fs.chmodSync(root,0o755);
  fs.mkdirSync(BASE,{mode:0o755});fs.chmodSync(BASE,0o755);owned=true;
  for(const d of ['state','tools','control','ssh-client-bootstrap','tools/node-v22.23.5-linux-x64','tools/node-v22.23.5-linux-x64/bin']){
@@ -29,6 +34,11 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
  const node=BASE+'/tools/node-v22.23.5-linux-x64/bin/node';fs.copyFileSync(process.execPath,node);fs.chownSync(node,0,0);fs.chmodSync(node,0o700);
  const source=path.join(root,'source');fs.mkdirSync(source,{mode:0o700});fs.chmodSync(source,0o700);
  for(const name of [...FILES,'ssh-auth-check.sh','ssh-auth-shell.sh']){const p=path.join(source,name);fs.copyFileSync(path.resolve(__dirname,'..',name),p);fs.chownSync(p,0,0);fs.chmodSync(p,0o600)}
+ const previousSource=BASE+'/tools/gateway-installer-'+PREVIOUS;fs.mkdirSync(previousSource,{mode:0o700});fs.chmodSync(previousSource,0o700);
+ for(const [name,sha] of Object.entries(PREVIOUS_FILES)){
+  let original=path.resolve(__dirname,'..',name);if(crypto.createHash('sha256').update(fs.readFileSync(original)).digest('hex')!==sha)original=path.resolve(__dirname,'fixtures/pinned-source',sha,name);
+  const p=previousSource+'/'+name;fs.copyFileSync(original,p);fs.chownSync(p,0,0);fs.chmodSync(p,0o600);
+ }
  if(!fs.existsSync('/usr/local/libexec'))fs.mkdirSync('/usr/local/libexec',{mode:0o755});
  write(AUTH,fs.readFileSync(path.join(source,'ssh-auth-check.sh')),0o755);write(SHELL,fs.readFileSync(path.join(source,'ssh-auth-shell.sh')),0o755);
  phase='account';must('/usr/sbin/groupadd',['--gid','500','nooxdeploy-ci']);
@@ -57,8 +67,12 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
   // Current deployed container/signing metadata is an explicit seam. Privilege chain is real.
   assert.equal(must('/usr/bin/id',['-u','nooxdeploy-ci']).trim(),'500');assert.equal(must('/usr/bin/id',['-G','nooxdeploy-ci']).trim(),'500');
  }};
- phase='install';assert.equal((await installGateway({...options,mode:'plan'})).result,'NOOX_TEST_GATEWAY_INSTALL_PLAN_READY');
- assert.equal((await installGateway({...options,mode:'apply'})).result,'NOOX_TEST_GATEWAY_INSTALLED');probe({base:BASE,commit,enabled:true});
+ phase='install-previous';const oldInstaller=require(previousSource+'/install-gateway.js').installGateway;
+ assert.equal((await oldInstaller({...options,source:previousSource,commit:PREVIOUS,mode:'apply'})).result,'NOOX_TEST_GATEWAY_INSTALLED');probe({base:BASE,commit:PREVIOUS,enabled:true});
+ phase='upgrade';const upgradeOptions={base:BASE,source,previousSource,commit,installOptions:options};
+ assert.equal((await upgradeGateway({...upgradeOptions,mode:'plan'})).result,'NOOX_TEST_GATEWAY_UPGRADE_PLAN_READY');
+ assert.equal((await upgradeGateway({...upgradeOptions,mode:'apply'})).result,'NOOX_TEST_GATEWAY_UPGRADED');probe({base:BASE,commit,enabled:true});
+ assert(fs.existsSync(BASE+'/runtime-releases/'+PREVIOUS));assert(fs.existsSync(BASE+'/state/gateway-installation-'+PREVIOUS+'.json'));
  phase='deny-extra-commands';
  for(const args of [['/bin/sh'],['/usr/bin/docker'],['/usr/local/sbin/noox-test-deploy-v3','--recover']])assert.equal(run('/usr/bin/sudo',['-n','-l','-U','nooxdeploy-ci','--',...args]).status,1);
  const direct=run('/usr/bin/setpriv',['--reuid=500','--regid=500','--clear-groups','/usr/local/sbin/noox-test-deploy-v3']);assert.notEqual(direct.status,0);
@@ -74,8 +88,10 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
  assert(fs.readFileSync(AUTH).equals(fs.readFileSync(path.join(source,'ssh-auth-check.sh'))));
  for(const p of targets.filter(p=>p!==AUTH))assert(!fs.existsSync(p));
  for(const [p,b] of globals)assert(fs.readFileSync(p).equals(b));
- console.log('NOOX_DISPOSABLE_GATEWAY_PRIVILEGE_OK: real SSH UID500 -> exact sudo -> UID0 nonce, no argument/shell/Docker access, NOLOG_INPUT with log_input enabled, disable restores diagnostic; no VPS/data/container mutation');
-})().catch(e=>{console.error(JSON.stringify({result:'NOOX_DISPOSABLE_GATEWAY_PRIVILEGE_FAILED',phase,code:/^GATEWAY_INSTALL_[A-Z_]+$/.test(e.message)?e.message:'FIXTURE_ASSERTION_FAILED',
+ console.log('NOOX_DISPOSABLE_GATEWAY_PRIVILEGE_OK: versioned upgrade preserves previous runtime; real SSH UID500 -> exact sudo -> UID0 nonce, no argument/shell/Docker access, NOLOG_INPUT with log_input enabled, disable restores diagnostic; no VPS/data/container mutation');
+})().catch(e=>{console.error(JSON.stringify({result:'NOOX_DISPOSABLE_GATEWAY_PRIVILEGE_FAILED',phase,code:/^(GATEWAY_(INSTALL|UPGRADE)_[A-Z_]+|DEPLOY_BUSY|UNSAFE_LOCK_[A-Z_]+)$/.test(e.message)?e.message:'FIXTURE_ASSERTION_FAILED',
+ ...(e.gatewayUpgradeReport?{upgrade:e.gatewayUpgradeReport}:{}),
+ ...(e.upgradePath?{upgradePath:e.upgradePath}:{}),
  ...(e.gatewayInstallReport?{installation:e.gatewayInstallReport}:{}),nativeFailure,errorType:e.name,errorCode:e.code,
  nodeInfo:owned&&fs.existsSync(BASE+'/tools/node-v22.23.5-linux-x64/bin/node')?(()=>{const p=BASE+'/tools/node-v22.23.5-linux-x64/bin/node',s=fs.lstatSync(p);return {uid:s.uid,mode:(s.mode&0o777).toString(8),links:s.nlink,canonical:fs.realpathSync(p)===p,version:run(p,['--version']).stdout.trim(),controller:process.versions.node}})():undefined,
  sites:[...String(e.stack||'').matchAll(/gateway-privilege-real\.js:(\d+):(\d+)/g)].map(m=>m[1])}));process.exitCode=1})
@@ -84,4 +100,5 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
   if(owned){for(const p of [...targets,SHELL,logPolicy].filter(Boolean))if(fs.existsSync(p))fs.unlinkSync(p);fs.rmSync(BASE,{recursive:true,force:true});if(fs.existsSync(HOME))fs.rmSync(HOME,{recursive:true,force:true})}
   if(userCreated){run('/usr/sbin/userdel',['nooxdeploy-ci']);run('/usr/sbin/groupdel',['nooxdeploy-ci'])}
   if(root)fs.rmSync(root,{recursive:true,force:true});
+  if(optMode!==undefined)fs.chmodSync('/opt',optMode);
  });

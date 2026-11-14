@@ -1,10 +1,13 @@
 'use strict';
-const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
+const fs = require('node:fs'), path = require('node:path'), os = require('node:os'), crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 function scenario(fn, { scriptName = 'bootstrap-ssh-diagnostic.sh', sourcePin = 'f528ce4cf821be9c37ead9bfcf7c9de60a4463c8', prefix = 'ssh-diagnostic-', legacy = true } = {}) {
   const sourceRoot = path.resolve(__dirname, '../..'), source = fs.readFileSync(path.join(sourceRoot, scriptName), 'utf8');
   const manifest = source.split("cat <<'FILES'\n")[1].split('\nFILES')[0].split('\n').map(l => l.split(' '));
-  const pinnedSource = name => path.join(sourceRoot, legacy && name === 'ssh-system-service.js' ? 'tests/fixtures/ssh-system-service-f528ce4c.js' : legacy && name === 'install-ssh-diagnostic.js' ? 'tests/fixtures/install-ssh-diagnostic-f528ce4c.js' : name);
+  const currentSource = name => path.join(sourceRoot, legacy && name === 'ssh-system-service.js' ? 'tests/fixtures/ssh-system-service-f528ce4c.js' : legacy && name === 'install-ssh-diagnostic.js' ? 'tests/fixtures/install-ssh-diagnostic-f528ce4c.js' : name);
+  const pinnedSource = name => { const expected=manifest.find(x=>x[1]===name)[0],p=currentSource(name);
+    if(crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex')===expected)return p;
+    return path.join(sourceRoot,'tests/fixtures/pinned-source',expected,name); };
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'noox-source-bootstrap-')), base = path.join(root, 'base');
   try {
     fs.mkdirSync(base, { mode: 0o700 });

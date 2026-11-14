@@ -4,6 +4,13 @@ const { Readable, PassThrough } = require('node:stream');
 const { encodeFrame, decodeFrame, readFrame, validateResult, MAX_FRAME } = require('../request-protocol');
 const { fixture, TOKEN } = require('./request-fixture');
 
+test('extended opaque CI token survives canonical framing while controls and excessive length are rejected',()=>{
+ const f=fixture(),token='ghs_'+('a.b-c_'.repeat(63));
+ assert.equal(decodeFrame(encodeFrame(f.req,f.receipt,f.signature,token)).metadataToken,token);
+ for(const invalid of [token+'\n',token+' ',token+';', 'x'.repeat(2049)])
+  assert.throws(()=>encodeFrame(f.req,f.receipt,f.signature,invalid),/DEPLOY_REQUEST_REJECTED/);
+});
+
 test('canonical bounded frame carries token only in stdin body and binds all signed fields', async () => {
   const f = fixture(), frame = decodeFrame(f.bytes);
   assert.equal(frame.metadataToken, TOKEN); assert.equal(frame.sha, f.req.sha);
