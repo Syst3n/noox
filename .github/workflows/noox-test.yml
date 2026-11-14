@@ -98,7 +98,7 @@ jobs:
           const record = { ...request(process.env.COMMIT_SHA, process.env.IMAGE_DIGEST),
             repository: 'Syst3n/noox', ref: 'refs/heads/test',
             workflow: '.github/workflows/noox-test.yml', runId: process.env.RUN_ID,
-            runAttempt: process.env.RUN_ATTEMPT, remoteDeployment: 'disabled' };
+            runAttempt: process.env.RUN_ATTEMPT, deploymentWorkflow: '.github/workflows/noox-deploy-test.yml' };
           fs.writeFileSync('noox-test-image.json', JSON.stringify(record, null, 2));
           NODE
       - name: Sign image record with dedicated TEST key when explicitly configured
