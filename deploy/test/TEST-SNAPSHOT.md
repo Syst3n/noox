@@ -45,3 +45,16 @@ Esta etapa não instala executor, sudo, SSH ou imagem e não altera MAIN, porta
 Os testes usam dados descartáveis e cobrem restauração, metadados, concorrência,
 SIGKILL e preservação de recibo desconhecido. Uma fixture Ubuntu como root também
 confere UID/GID 1000 e nega leitura das cópias ao UID da aplicação.
+
+## Execução pelo proprietário
+
+`bootstrap-test-snapshot.sh --apply` baixa quatro arquivos do commit fixo
+`11ecd9e487f65fad14001100dbced3af69c28d3d`, confere SHA-256 e preserva a fonte
+em `tools/test-snapshot-<commit>` root 0700, arquivos 0600. Usa o Node 22 privado
+já instalado e `/usr/bin/python3` isolado; não instala pacotes ou altera o Node
+do sistema. Executa plan antes de apply, limpando tokens/opções herdados do
+ambiente. Fonte retida diferente é preservada e rejeitada, nunca sobrescrita.
+
+O resultado esperado é `NOOX_TEST_SNAPSHOT_RESTORE_VERIFIED` com recibo completo.
+Somente esse resumo deve ser compartilhado. O recibo comprova esta cópia e esta
+verificação, sem habilitar deploy ou selecionar versão ativa do runtime.
