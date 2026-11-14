@@ -83,9 +83,11 @@ chave temporária é removida no finally. Resposta não comprovada nunca gera re
 automático. Reexecução da mesma imagem saudável é idempotente no servidor e
 preserva uma live em andamento. Uma imagem diferente ainda exige inatividade.
 
-O pin do runtime no cliente está inicialmente zerado e recusa conexão. Só será
-fixado após CI do instalador e bootstrap na VPS; workflow e branch test ainda
-não foram integrados. Uma consulta externa separada verificará UID0/UID500 sem
+O pin do runtime no cliente aponta para o commit imutável de fonte
+879fd7f86d3524dca13c0701fcda3f057ba73720. O bootstrap confere os hashes dos
+23 arquivos antes de executar o instalador e conserva a fonte para --disable
+sem GitHub. Instalação na VPS, consulta externa e integração na branch test
+ainda estão pendentes. Uma consulta externa separada verificará UID0/UID500 sem
 deploy antes dessa integração. Os entry points históricos continuam fechados.
 
 A nova aplicação mantém interface de guard v1 e passa a esperar todas as
