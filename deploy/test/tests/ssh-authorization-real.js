@@ -10,6 +10,7 @@ const { fingerprint } = require('../ssh-host-probe');
 const { planSshAuthorization } = require('../plan-ssh-authorization');
 const { configSnapshot } = require('../plan-ssh-authorization');
 const { installDiagnostic, localProbe } = require('../install-ssh-diagnostic');
+const { installV2, JOURNAL } = require('../install-ssh-diagnostic-v2');
 const { validateServiceUnit, parseServiceProperties, ubuntuSshService } = require('../ssh-system-service');
 const { USER, policy, authorizedKey, inspectEffective } = require('../ssh-authorization');
 let phase = 'fixture-gates', daemon, root, serverLog, sessionStatus, unitDiagnostic, probeSummary, sourceMetadata, installerAudit, nativeCommandFailure, installerStage;
@@ -180,7 +181,7 @@ installDiagnostic({...options,mode:'apply',probe:()=>{throw Error('PROBE_MUST_NO
   const preserved = path.join(tools, 'ssh-diagnostic-f528ce4cf821be9c37ead9bfcf7c9de60a4463c8'); fs.mkdirSync(preserved, { mode: 0o700 });
   const sourceNames = ['install-ssh-diagnostic.js','ssh-system-service.js','ssh-auth-shell.sh','ssh-auth-check.sh','plan-ssh-authorization.js',
     'prepare-account.js','flock.js','account-policy.js','account-layout.js','ssh-authorization.js','ssh-host-probe.js'];
-  for (const name of sourceNames) { const p = path.join(preserved, name); fs.copyFileSync(path.resolve(__dirname, '..', name === 'ssh-system-service.js' ? 'tests/fixtures/ssh-system-service-f528ce4c.js' : name), p); fs.chownSync(p, 0, 0); fs.chmodSync(p, 0o600); }
+  for (const name of sourceNames) { const p = path.join(preserved, name); fs.copyFileSync(path.resolve(__dirname, '..', name === 'ssh-system-service.js' ? 'tests/fixtures/ssh-system-service-f528ce4c.js' : name === 'install-ssh-diagnostic.js' ? 'tests/fixtures/install-ssh-diagnostic-f528ce4c.js' : name), p); fs.chownSync(p, 0, 0); fs.chmodSync(p, 0o600); }
   sourceMetadata = sourceNames.map(name => { const s = fs.statSync(path.join(preserved, name)); return { name, regular: s.isFile(), ownerRoot: s.uid === 0, modePrivate: (s.mode & 0o777) === 0o600, singleLink: s.nlink === 1, boundedSize: s.size <= 131072 }; });
   const probeInput = path.join(root, 'probe-input'); fs.mkdirSync(probeInput, { mode: 0o700 });
   for (const name of ['probe-ssh-preauth-live.js', 'diagnose-ssh-install.js', 'ssh-system-service.js']) {
@@ -266,15 +267,54 @@ probePreauth(options).catch(()=>process.exit(9));
   assert.equal((await probePreauth({ ...fixedOptions, mode: 'recover' })).baselineRestored, true);
   assert.equal(ssh(diagnostic).status, 255);
   for (const file of probePaths) assert(!fs.existsSync(file));
+  phase = 'diagnostic-v2-install';
+  const fixedRecordPath = path.join(base, 'state/ssh-preauth-reload-fixed.json'), fixedBytes = fs.readFileSync(fixedRecordPath);
+  const fixedPin = JSON.parse(fixedBytes).packageHash, priorPin = JSON.parse(priorBytes).packageHash;
+  const v2Options = { ...installOptions, fixedPin, priorPin,
+    diagnostic: () => ({ ...probeDiagnostic(), dedicatedPrivateKeyFileSafe: fs.statSync(path.join(root, 'client')).uid === 0 &&
+      (fs.statSync(path.join(root, 'client')).mode & 0o777) === 0o600 }) };
+  assert.equal((await installV2(v2Options)).result, 'NOOX_TEST_SSH_DIAGNOSTIC_V2_PLAN_READY');
+  const v2Ready = await installV2({ ...v2Options, mode: 'apply' });
+  assert.equal(v2Ready.result, 'NOOX_TEST_SSH_DIAGNOSTIC_V2_READY'); assert.equal(v2Ready.previousRecordsPreserved, true);
+  assert.equal(ssh(diagnostic).status, 0); assert.equal(ssh('/bin/sh').status, 1);
+  assert.equal((await installV2({ ...v2Options, mode: 'apply' })).phase, 'ready');
+  assert.equal((await installV2({ ...v2Options, mode: 'disable' })).phase, 'disabled');
+  assert.equal(ssh(diagnostic).status, 255);
+  assert(fs.readFileSync(journalPath).equals(originalDisabled)); assert(fs.readFileSync(liveRecord).equals(priorBytes));
+  assert(fs.readFileSync(fixedRecordPath).equals(fixedBytes));
+  phase = 'diagnostic-v2-sigkill-recovery';
+  const v2Journal = path.join(base, 'state', JOURNAL), v2Audit = path.join(base, 'state/ssh-diagnostic-v2-events.json');
+  // Fixture-only archival of this completed independent transaction; no reset API.
+  fs.renameSync(v2Journal, path.join(root, 'first-disabled-v2-journal.json'));
+  fs.renameSync(v2Audit, path.join(root, 'first-v2-events.json'));
+  const v2Driver = path.join(root, 'kill-v2-driver.js');
+  fs.writeFileSync(v2Driver, `const {installV2}=require(${JSON.stringify(path.resolve(__dirname, '../install-ssh-diagnostic-v2'))});
+const {diagnose}=require(${JSON.stringify(path.resolve(__dirname, '../diagnose-ssh-install'))});
+const options=${JSON.stringify({ ...input, fixedPin, priorPin })};
+options.diagnostic=()=>({...diagnose(${JSON.stringify(diagnosticOptions)}),sshServiceActive:true,dedicatedPrivateKeyFileSafe:true});
+options.service={check:()=> 'f'.repeat(64),reload:async()=>{process.kill(${daemon.pid},'SIGHUP');await new Promise(r=>setTimeout(r,200))}};
+options.checkpoint=p=>{if(p==='account-enabled')process.kill(process.pid,'SIGKILL')};
+installV2({...options,mode:'apply',probe:()=>{throw Error('PROBE_MUST_NOT_RUN')}}).catch(e=>{console.error(JSON.stringify(e.v2Report||{fixtureOnly:true,failed:true}));process.exit(9)});
+`, { mode: 0o600 });
+  const v2Killed = run(process.execPath, [v2Driver]); assert.equal(v2Killed.signal, 'SIGKILL');
+  assert.equal(JSON.parse(fs.readFileSync(v2Journal)).phase, 'account-enabled');
+  assert.equal(ssh(diagnostic).status, 0); assert.equal(ssh('/bin/sh').status, 1);
+  await wait(100);
+  assert.equal((await installV2({ ...v2Options, mode: 'disable' })).phase, 'disabled');
+  assert.equal(ssh(diagnostic).status, 255);
+  assert(fs.readFileSync(journalPath).equals(originalDisabled)); assert(fs.readFileSync(liveRecord).equals(priorBytes));
+  assert(fs.readFileSync(fixedRecordPath).equals(fixedBytes));
+  for (const file of probePaths) assert(!fs.existsSync(file));
   for (const [db, bytes] of tables) assert.equal(table(db), bytes);
   for (const [file, bytes] of globals) assert.deepEqual(optional(file), bytes);
   assert(fs.readFileSync(config).equals(before)); assert(fs.readFileSync(path.join(base, 'state/account-preparation.json')).equals(ledger));
   for (const file of ACTIVE_PATHS) assert(!fs.existsSync(file));
   assert(!fs.existsSync(BASE)); assert(!fs.existsSync(HOME));
-  console.log('NOOX_DISPOSABLE_SSH_AUTHORIZATION_REAL_OK: install/disable and traced preauth probe, real reloads, denied login throughout preauth, bounded reloading-to-active waiter, original evidence preserved, SIGKILL recovery, original journals/account preserved, global and legacy state preserved; fixture only');
+  console.log('NOOX_DISPOSABLE_SSH_AUTHORIZATION_REAL_OK: V2 journal install/disable and SIGKILL recovery preserve prior evidence, traced preauth probe, real reloads, denied login throughout preauth, bounded reloading-to-active waiter, original evidence preserved, SIGKILL recovery, original journals/account preserved, global and legacy state preserved; fixture only');
 })().catch(error => {
   const code = /^(SSH_AUTH|SSH_INSTALL|SSH_LIVE_PROBE|SSH_REPORT|ACCOUNT)_[A-Z_]+$/.test(error?.message) ? error.message : 'FIXTURE_ASSERTION_FAILED';
   console.error('NOOX_DISPOSABLE_SSH_AUTHORIZATION_REAL_FAILED phase=' + phase + ' code=' + code); process.exitCode = 1;
+  if (phase.startsWith('diagnostic-v2') && error?.v2Report) console.error(JSON.stringify(error.v2Report));
   if (installerAudit) console.error(JSON.stringify({ fixtureOnly: true, installerAudit, installerStage, nativeCommandFailure }));
   if (phase.startsWith('traced-preauth') && sourceMetadata) console.error(JSON.stringify({ fixtureOnly: true, sourceMetadata }));
   if (phase.startsWith('traced-preauth') && probeSummary) console.error(JSON.stringify({ fixtureOnly: true, ...probeSummary, sourceFile: /^[a-z-]+\.(?:js|sh)$/.test(error?.sourceFile || '') ? error.sourceFile : null, probeCallSites: [...String(error?.stack || '').matchAll(/probe-ssh-preauth-live\.js:(\d+):(\d+)/g)].map(m => m[1] + ':' + m[2]) }));

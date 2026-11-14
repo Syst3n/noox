@@ -268,3 +268,48 @@ Um teste novo da sonda confere evidência exigida, registro separado, recuperaç
 e preservação. A fixture Ubuntu amplia o ensaio com daemon próprio, transição
 simulada nos metadados reais do unit, login recusado e evidência antiga intacta.
 O estado simulado nessa fixture não altera o serviço global do runner.
+
+
+## Instalação V2 após evidência aprovada
+
+O proprietário confirmou NOOX_TEST_SSH_RELOAD_FIXED_PROBE com failure,
+cleanupFailure e recordFailure nulos, baseline-restored e serviço active em todas
+as leituras. A conta permaneceu expirada/nologin e nenhuma autenticação ocorreu.
+A fonte de recuperação dessa sonda tem packageHash
+4663c4e4d063e6eb4022d82a4ea688dd22678ade3c10af4abab714a91c2dd26e.
+
+install-ssh-diagnostic-v2.js exige ambos os registros das sondas, seus pins de
+fonte e hashes vinculados ao journal disabled original e à preparação 500:500.
+Confere manifesto dos quatro arquivos e o digest anterior do serviço. Antes de
+uma transação nova exige baseline restaurado e metadados seguros da chave nova.
+Plan continua sem escrita. Apply confere a mesma evidência sob flock e a repete
+antes de ready; alteração concorrente provoca rollback.
+
+A nova instalação usa exclusivamente state/ssh-diagnostic-installation-v2.json.
+Não apaga, renomeia, reseta ou reutiliza o journal anterior ou as duas sondas.
+O core só aceita os dois basenames explícitos, mantendo o default original para
+compatibilidade. Cada evento de falha recebe código/etapa sanitizados em
+state/ssh-diagnostic-v2-events.json, root 0600, com vínculo aos hashes da evidência.
+O registro antecede publicação/reload/alteração de conta. Falha original e falha
+da recuperação são eventos separados; falha ao gravar o evento aparece como
+recordFailure, sem impedir a tentativa de fechar a conta.
+
+A instalação publica os mesmos quatro arquivos e valida políticas root/legada,
+usa a espera corrigida de reload e então muda somente shell/expiração de
+nooxdeploy-ci para diagnóstico restrito. Senha !, UID/GID 500, grupo exclusivo,
+home e GECOS permanecem. Não instala sudo/executor, shell geral ou deploy.
+OpenSSH local usa a chave nova existente sem copiá-la para JavaScript/chat e
+exige pin de host e resposta JSON exata com nonce. Só então grava ready.
+
+--disable usa o journal V2 validado e fecha essa conta primeiro. Não depende de
+evidência histórica/audit intactos ou da privada para fechar a conta e remover
+arquivos próprios. Conteúdo desconhecido é preservado. Falha parcial/disabled
+não admite novo apply; não há reset automático. Em SIGKILL pode permanecer
+apenas o diagnóstico restrito habilitado; usar --disable da fonte V2 preservada.
+Não usar o instalador/bootstrap antigos para administrar a transação V2.
+
+Dez testes V2 exercitam plan, instalação/reuso/desativação, evidência recusada,
+service digest diferente, auditoria prévia desconhecida, evento durável sem
+vazamento, evidência alterada antes de ready e contenção diante de histórico/audit
+corrompidos. A fixture Ubuntu deve conferir sessão real, recusa de shell, journal
+separado, preservação dos três históricos e desativação após SIGKILL.

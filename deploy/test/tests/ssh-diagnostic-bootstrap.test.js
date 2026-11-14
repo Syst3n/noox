@@ -3,7 +3,7 @@ const { test } = require('node:test'), assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os'), crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const sourceRoot = path.resolve(__dirname, '..'), source = fs.readFileSync(path.join(sourceRoot, 'bootstrap-ssh-diagnostic.sh'), 'utf8');
-const pinnedSource = name => path.join(sourceRoot, name === 'ssh-system-service.js' ? 'tests/fixtures/ssh-system-service-f528ce4c.js' : name);
+const pinnedSource = name => path.join(sourceRoot, name === 'ssh-system-service.js' ? 'tests/fixtures/ssh-system-service-f528ce4c.js' : name === 'install-ssh-diagnostic.js' ? 'tests/fixtures/install-ssh-diagnostic-f528ce4c.js' : name);
 const manifest = source.split("cat <<'FILES'\n")[1].split('\nFILES')[0].split('\n').map(l => l.split(' '));
 function scenario(fn) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'noox-source-bootstrap-')), base = path.join(root, 'base');

@@ -67,9 +67,10 @@ async function installDiagnostic({ mode = 'plan', base = BASE, home = HOME, owne
   configurationPin = CONFIGURATION_PIN, clientPin = CLIENT_PIN, planOptions = {}, command = system, sshd = runSshd,
   service = ubuntuSshService(), probe = () => localProbe({ base }), checkpoint = () => {},
   shellBytes = fs.readFileSync(path.join(__dirname, 'ssh-auth-shell.sh'), 'utf8'), ancestors = safeAncestors,
-  audit = () => {} } = {}) {
-  if (process.getuid() !== owner || !['plan', 'apply', 'disable'].includes(mode)) fail('SSH_INSTALL_CONTEXT_REJECTED');
-  const state = path.join(base, 'state'), journalFile = path.join(state, 'ssh-diagnostic-installation.json');
+  audit = () => {}, journalName = 'ssh-diagnostic-installation.json', expectedServiceDigest, beforeOperation = () => {} } = {}) {
+  if (process.getuid() !== owner || (!['plan', 'apply', 'disable'].includes(mode) || !['ssh-diagnostic-installation.json', 'ssh-diagnostic-installation-v2.json'].includes(journalName))) fail('SSH_INSTALL_CONTEXT_REJECTED');
+  const state = path.join(base, 'state'), journalFile = path.join(state, journalName);
+  let currentStep = 'preflight';
   trustedDir(base, owner); trustedDir(state, owner, 0o700); trustedDir(home, owner, 0o700);
   const preparation = JSON.parse(read(path.join(state, 'account-preparation.json'), owner, [0o600], 4096));
   if (preparation.version !== 1 || preparation.phase !== 'ready' || preparation.uid !== 500 || preparation.gid !== 500 || !/^[a-f0-9]{32}$/.test(preparation.id)) fail('SSH_INSTALL_PREPARATION_REJECTED');
@@ -106,7 +107,7 @@ async function installDiagnostic({ mode = 'plan', base = BASE, home = HOME, owne
     fs.renameSync(tmp, journalFile); syncDir(state);
   };
   const phase = (j, value) => { j.phase = value; save(j); checkpoint(value); };
-  const recordFailure = error => { try { audit(/^(SSH_INSTALL|SSH_AUTH)_[A-Z_]+$/.test(error?.message) ? error.message : 'SSH_INSTALL_INTERNAL_FAILURE'); } catch {} };
+  const recordFailure = error => { try { audit(/^(SSH_INSTALL|SSH_AUTH|SSH_DIAGNOSTIC_V2)_[A-Z_]+$/.test(error?.message) ? error.message : 'SSH_INSTALL_INTERNAL_FAILURE', { step: currentStep }); } catch {} };
   const unchangedOthers = j => { if (JSON.stringify(otherDigests()) !== JSON.stringify(j.otherDigests)) fail('SSH_INSTALL_OTHER_POLICY_CHANGED'); };
   const installedFiles = j => {
     for (const a of artifacts) if (read(a.path, owner, [a.mode], 16384) !== a.bytes) fail('SSH_INSTALL_FILE_CHANGED');
@@ -118,11 +119,13 @@ async function installDiagnostic({ mode = 'plan', base = BASE, home = HOME, owne
   const disabledIdentity = () => identity(command, home, preparation.id, '/usr/sbin/nologin', '1');
   const activeIdentity = () => identity(command, home, preparation.id, shell, '');
   const disable = async j => {
+    currentStep = 'disable-account';
     // Confirm this is still the dedicated prepared identity, then close it FIRST.
     const p = command('/usr/bin/getent', ['passwd', USER]).trimEnd().split(':');
     if (p[0] !== USER || p[2] !== '500' || p[3] !== '500' || p[4] !== 'NOOX_TEST_INACTIVE_' + preparation.id || p[5] !== home) fail('SSH_INSTALL_ACCOUNT_CHANGED');
     j.phase = 'disable-intent'; save(j);
     command('/usr/sbin/usermod', ['--shell', '/usr/sbin/nologin', '--expiredate', '1970-01-02', USER]); disabledIdentity();
+    currentStep = 'disable-inventory';
     // Validate every owned name before removing ANY file. Never remove unknown bytes.
     for (const f of j.files) {
       const paths = [f.path, f.tmp].filter(exists);
@@ -137,10 +140,12 @@ async function installDiagnostic({ mode = 'plan', base = BASE, home = HOME, owne
       const names = new Set(j.files.flatMap(f => [f.path, f.tmp]).filter(p => path.dirname(p) === path.dirname(keyfile)).map(p => path.basename(p)));
       if (fs.readdirSync(path.dirname(keyfile)).some(n => !names.has(n))) fail('SSH_INSTALL_KEY_DIRECTORY_CHANGED');
     }
+    currentStep = 'disable-files';
     for (const f of [...j.files].reverse()) for (const file of [f.path, f.tmp]) if (exists(file)) { fs.unlinkSync(file); syncDir(path.dirname(file)); }
     if (exists(path.dirname(keyfile))) { fs.rmdirSync(path.dirname(keyfile)); syncDir(path.dirname(path.dirname(keyfile))); }
+    currentStep = 'disable-policies';
     if (configSnapshot(config, dropins, owner).digest !== j.configurationDigest) fail('SSH_INSTALL_CONFIGURATION_CHANGED_ACCOUNT_DISABLED');
-    unchangedOthers(j); await service.reload(); disabledIdentity(); j.phase = 'disabled'; save(j);
+    unchangedOthers(j); currentStep = 'disable-reload'; await service.reload(); currentStep = 'disable-verify'; disabledIdentity(); j.phase = 'disabled'; save(j);
     return summary('NOOX_TEST_SSH_DIAGNOSTIC_DISABLED', j.phase);
   };
   const preflight = async () => {
@@ -153,21 +158,25 @@ async function installDiagnostic({ mode = 'plan', base = BASE, home = HOME, owne
       else { if (dir !== path.dirname(forced) || dir !== path.dirname(shell)) fail('SSH_INSTALL_PARENT_REJECTED'); ancestors(path.dirname(dir), owner); }
     }
     disabledIdentity();
+    const serviceDigest = service.check();
+    if (expectedServiceDigest !== undefined && serviceDigest !== expectedServiceDigest) fail('SSH_INSTALL_SERVICE_CHANGED');
     return { result: 'NOOX_TEST_SSH_DIAGNOSTIC_INSTALL_PLAN_READY', configurationDigest: result.configurationDigest,
-      serviceDigest: service.check(), proposedPaths: artifacts.map(a => a.path), loginShell: shell,
+      serviceDigest, proposedPaths: artifacts.map(a => a.path), loginShell: shell,
       ssh: 'disabled', sudo: 'denied', deployment: 'disabled', configurationChanges: false, accountChanges: false };
   };
   const initial = load();
   if (mode === 'plan') {
-    if (initial) { if (initial.phase !== 'ready') fail('SSH_INSTALL_EXISTING_TRANSACTION_REVIEW_REQUIRED'); installedFiles(initial); activeIdentity(); return summary('NOOX_TEST_SSH_DIAGNOSTIC_ALREADY_READY', 'ready'); }
+    await beforeOperation({ mode, existing: initial });
+    if (initial) { if (initial.phase !== 'ready') fail('SSH_INSTALL_EXISTING_TRANSACTION_REVIEW_REQUIRED'); installedFiles(initial); activeIdentity(); if (service.check() !== initial.serviceDigest) fail('SSH_INSTALL_SERVICE_CHANGED'); return summary('NOOX_TEST_SSH_DIAGNOSTIC_ALREADY_READY', 'ready'); }
     return preflight();
   }
   return exclusive(state, owner)(async assertHeld => {
     const existing = load();
+    await beforeOperation({ mode, existing, assertHeld });
     if (mode === 'disable') { if (!existing) fail('SSH_INSTALL_NO_OWN_TRANSACTION'); return disable(existing); }
     if (existing) {
       if (existing.phase !== 'ready') fail('SSH_INSTALL_EXISTING_TRANSACTION_REVIEW_REQUIRED');
-      installedFiles(existing); activeIdentity(); await probe(); return summary('NOOX_TEST_SSH_DIAGNOSTIC_ALREADY_READY', 'ready');
+      installedFiles(existing); activeIdentity(); if (service.check() !== existing.serviceDigest) fail('SSH_INSTALL_SERVICE_CHANGED'); await probe(); return summary('NOOX_TEST_SSH_DIAGNOSTIC_ALREADY_READY', 'ready');
     }
     const prepared = await preflight();
     const id = crypto.randomBytes(16).toString('hex');
@@ -180,13 +189,14 @@ async function installDiagnostic({ mode = 'plan', base = BASE, home = HOME, owne
       assertHeld();
       if (!exists(path.dirname(forced))) { fs.mkdirSync(path.dirname(forced), { mode: 0o755 }); fs.chmodSync(path.dirname(forced), 0o755); syncDir(path.dirname(path.dirname(forced))); }
       fs.mkdirSync(path.dirname(keyfile), { mode: 0o755 }); fs.chmodSync(path.dirname(keyfile), 0o755); syncDir(path.dirname(path.dirname(keyfile)));
-      for (let i = 0; i < artifacts.length; i++) { const a = artifacts[i]; assertHeld(); atomicNew(a.path, j.files[i].tmp, a.bytes, a.mode); checkpoint('file-' + i); }
-      installedFiles(j); phase(j, 'files-installed');
+      for (let i = 0; i < artifacts.length; i++) { currentStep = 'file-' + i; const a = artifacts[i]; assertHeld(); atomicNew(a.path, j.files[i].tmp, a.bytes, a.mode); checkpoint('file-' + i); }
+      currentStep = 'native-policies'; installedFiles(j); phase(j, 'files-installed');
+      currentStep = 'service-before-reload';
       if (service.check() !== j.serviceDigest) fail('SSH_INSTALL_SERVICE_CHANGED');
-      phase(j, 'reload-intent'); assertHeld(); await service.reload(); installedFiles(j); disabledIdentity(); phase(j, 'ssh-reloaded');
+      phase(j, 'reload-intent'); currentStep = 'reload'; assertHeld(); await service.reload(); currentStep = 'native-policies-after-reload'; installedFiles(j); disabledIdentity(); phase(j, 'ssh-reloaded');
       phase(j, 'enable-intent'); assertHeld();
-      command('/usr/sbin/usermod', ['--shell', shell, '--expiredate', '', USER]); activeIdentity(); phase(j, 'account-enabled');
-      installedFiles(j); assertHeld(); await probe(); phase(j, 'ready');
+      currentStep = 'account-enable'; command('/usr/sbin/usermod', ['--shell', shell, '--expiredate', '', USER]); activeIdentity(); phase(j, 'account-enabled');
+      currentStep = 'local-authentication'; installedFiles(j); assertHeld(); await probe(); await beforeOperation({ mode, existing: j, assertHeld }); phase(j, 'ready');
       return summary('NOOX_TEST_SSH_DIAGNOSTIC_READY', j.phase);
     } catch (error) {
       recordFailure(error);

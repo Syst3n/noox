@@ -15,7 +15,7 @@ async function scenario(fn) {
     const base = path.join(root, 'base'), tools = path.join(base, 'tools'), state = path.join(base, 'state'), bin = path.join(root, 'bin'), dropins = path.join(root, 'parts');
     fs.mkdirSync(base); for (const d of [tools, state]) fs.mkdirSync(d, { mode: 0o700 }); for (const d of [bin, dropins]) fs.mkdirSync(d);
     const sourceDirectory = path.join(tools, 'source'); fs.mkdirSync(sourceDirectory, { mode: 0o700 });
-    for (const f of files) { const p = path.join(sourceDirectory, f); fs.copyFileSync(path.resolve(__dirname, '..', f === 'ssh-system-service.js' ? 'tests/fixtures/ssh-system-service-f528ce4c.js' : f), p); fs.chmodSync(p, 0o600); }
+    for (const f of files) { const p = path.join(sourceDirectory, f); fs.copyFileSync(path.resolve(__dirname, '..', f === 'ssh-system-service.js' ? 'tests/fixtures/ssh-system-service-f528ce4c.js' : f === 'install-ssh-diagnostic.js' ? 'tests/fixtures/install-ssh-diagnostic-f528ce4c.js' : f), p); fs.chmodSync(p, 0o600); }
     for (const n of ['host', 'client']) execFileSync('/usr/bin/ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', path.join(root, n)]);
     const pub = fs.readFileSync(path.join(root, 'client.pub'), 'utf8'), clientPin = fingerprint(pub.split(' ')[1]);
     const config = path.join(root, 'main'); fs.writeFileSync(config, 'Include ' + dropins + '/*.conf\nHostKey ' + path.join(root, 'host') + '\nUsePAM yes\n', { mode: 0o600 });

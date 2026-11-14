@@ -1,5 +1,12 @@
 # Validação desta entrega
 
+- O proprietário confirmou a sonda corrigida na VPS: todas as etapas concluídas,
+  nenhuma falha, baseline restaurado e conta inalterada. Esta revisão prepara a
+  instalação V2 em journal novo e auditoria sanitizada, exigindo essa evidência
+  e preservando os três registros históricos. Dez testes adicionais exercitam
+  o instalador V2; a fixture Ubuntu amplia sessão real e SIGKILL/recuperação.
+  A validação CI desta revisão deve ser consultada separadamente.
+
 - O relatório real da VPS reproduziu reloading imediatamente após reload e a
   recusa do gate antigo; baseline restaurado sem falha, conta inalterada e sem
   autenticação. A correção mantém preflight estrito e valida cada leitura durante
