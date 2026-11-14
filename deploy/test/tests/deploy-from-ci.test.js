@@ -32,3 +32,10 @@ test('unverified SSH result is never retried and key material is cleaned up',()=
  let calls=0;await assert.rejects(deployFromCi({...c.options,check:async()=>{calls++;throw Error('DEPLOY_RESULT_UNVERIFIED')}}),/UNVERIFIED/);
  assert.equal(calls,1);assert(!fs.readdirSync(c.root).some(n=>n.startsWith('noox-ci-deploy-')));
 }));
+test('client distinguishes failed readiness, missing approved record and failed request without exposing credentials',()=>scenario(async c=>{
+ await assert.rejects(deployFromCi({...c.options,environment:{...c.env},check:async()=>{throw Error('DEPLOY_RESULT_UNVERIFIED')}}),e=>{assert.equal(e.ciDeployStage,'gateway-check');return true});
+ fs.unlinkSync(c.root+'/noox-approved-build-321/record.json');
+ await assert.rejects(deployFromCi({...c.options,environment:{...c.env},check:async()=>{},send:()=>{throw Error('MUST_NOT_SEND')}}),e=>{
+  assert.equal(e.ciDeployStage,'approved-record');assert.equal(e.code,'ENOENT');assert(!JSON.stringify(e).includes(TOKEN));return true;
+ });
+}));

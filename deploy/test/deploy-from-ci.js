@@ -1,6 +1,6 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),{spawnSync}=require('node:child_process');
-const {sendRequest,sendGatewayCheck,remoteErrorCode}=require('./send-request'),{temp}=require('./ci-build-record');
+const {sendRequest,sendGatewayCheck,remoteErrorCode,transportFailure}=require('./send-request'),{temp}=require('./ci-build-record');
 const CLIENT='SHA256:FRDGhvxFkpls4LUyzQ4Q82ujDBDm2mgLY4iy4THWY0M';
 const HOST_HASH='511ba56ccc2067909de9f1711eb007c11de209069ed0942fab9ca60decb91bba';
 const fail=code=>{throw Error(code)};
@@ -18,24 +18,28 @@ async function deployFromCi({mode='deploy',environment=process.env,policy=requir
  delete environment.NOOX_TEST_CI_SSH_PRIVATE_KEY;delete environment.NOOX_TEST_METADATA_TOKEN;
  if(typeof secret!=='string'||secret.length<100||secret.length>4096)fail('CI_DEPLOY_KEY_REJECTED');
  const work=fs.mkdtempSync(path.join(root,'noox-ci-deploy-'));fs.chmodSync(work,0o700);
+ let stage='identity';
  try{
   const write=(name,bytes)=>{const p=path.join(work,name);fs.writeFileSync(p,bytes,{mode:0o600,flag:'wx'});fs.chmodSync(p,0o600);return p};
   const identity=write('identity',secret.endsWith('\n')?secret:secret+'\n');secret=null;const knownHosts=write('known_hosts',known);
   const pub=command('/usr/bin/ssh-keygen',['-y','-P','','-f',identity],{work});
   const parts=pub.trim().split(/\s+/);if(parts[0]!=='ssh-ed25519'||require('./ssh-host-probe').fingerprint(parts[1])!==clientPin)fail('CI_DEPLOY_KEY_REJECTED');
   const config={host:'test.noox.livesysten.tech',port:22,identity,knownHosts};
-  await check(config,crypto.randomBytes(16).toString('hex'),policy.runtimeCommit);
+  stage='gateway-check';await check(config,crypto.randomBytes(16).toString('hex'),policy.runtimeCommit);
   if(mode==='check')return {result:'NOOX_TEST_CI_ROOT_GATEWAY_VERIFIED',runtimeCommit:policy.runtimeCommit,scope:'test-only',deployment:'not-attempted'};
-  const directory=path.join(root,'noox-approved-build-'+environment.GITHUB_RUN_ID),file=path.join(directory,'record.json');
+  stage='approved-record';const directory=path.join(root,'noox-approved-build-'+environment.GITHUB_RUN_ID),file=path.join(directory,'record.json');
   const s=fs.lstatSync(file);if(fs.realpathSync(directory)!==directory||fs.statSync(directory).uid!==process.getuid()||(fs.statSync(directory).mode&0o777)!==0o700||
    !s.isFile()||s.uid!==process.getuid()||s.nlink!==1||(s.mode&0o777)!==0o600||s.size>16384)fail('CI_DEPLOY_RECORD_REJECTED');
   const record=JSON.parse(fs.readFileSync(file,'utf8'));if(record.request?.sha!==environment.GITHUB_SHA)fail('CI_DEPLOY_RECORD_REJECTED');
-  const result=await send(config,record.request,record.receipt,record.signature,token);
+  stage='deploy-request';const result=await send(config,record.request,record.receipt,record.signature,token);
   return {...result,result:'NOOX_TEST_CI_DEPLOYED',runtimeCommit:policy.runtimeCommit};
- }finally{secret=null;token=null;fs.rmSync(work,{recursive:true,force:true})}
+ }catch(e){e.ciDeployStage=stage;throw e}finally{secret=null;token=null;fs.rmSync(work,{recursive:true,force:true})}
 }
 if(require.main===module)(async()=>{if(process.argv.length>3||(process.argv.length===3&&process.argv[2]!=='--check'))fail('CI_DEPLOY_CONTEXT_REJECTED');
  process.umask(0o077);console.log(JSON.stringify(await deployFromCi({mode:process.argv[2]==='--check'?'check':'deploy'})));
-})().catch(e=>{const code=remoteErrorCode(e?.remoteCode);if(code)console.error(JSON.stringify({result:'NOOX_TEST_CI_DEPLOY_NOT_CONFIRMED',remoteCode:code,automaticRetry:false}));
+})().catch(e=>{const code=remoteErrorCode(e?.remoteCode),stage=['identity','gateway-check','approved-record','deploy-request'].includes(e?.ciDeployStage)?e.ciDeployStage:undefined,
+ details=transportFailure(e?.transportFailure),localCode=['ENOENT','EACCES','EPERM','ENOTDIR','EISDIR'].includes(e?.code)?e.code:undefined;
+ const clientCode=['CI_DEPLOY_CONTEXT_REJECTED','CI_DEPLOY_RUNTIME_NOT_CONFIGURED','CI_DEPLOY_PIN_REJECTED','CI_DEPLOY_KEY_REJECTED','CI_DEPLOY_RECORD_REJECTED'].includes(e?.message)?e.message:undefined;
+ if(code||stage)console.error(JSON.stringify({result:'NOOX_TEST_CI_DEPLOY_NOT_CONFIRMED',stage,clientCode,remoteCode:code,transport:details,localCode,automaticRetry:false}));
  else console.error(/^CI_DEPLOY_[A-Z_]+$/.test(e?.message)?e.message:'CI_DEPLOY_RESULT_UNVERIFIED');process.exitCode=1});
 module.exports={deployFromCi};
