@@ -1,5 +1,13 @@
 # Validação desta entrega
 
+- O relatório real da VPS reproduziu reloading imediatamente após reload e a
+  recusa do gate antigo; baseline restaurado sem falha, conta inalterada e sem
+  autenticação. A correção mantém preflight estrito e valida cada leitura durante
+  uma espera limitada por active. Treze testes novos cobrem a espera e recusas;
+  um testa a sonda corrigida com evidência prévia obrigatória e registro separado.
+  O CI desta revisão deve ser consultado separadamente. O bootstrap/fonte antigo
+  permanece imutável; não reaplicar nem apagar journals.
+
 - O proprietário confirmou o ensaio privado: sintaxe e políticas aceitas,
   baseline preservado, nenhuma alteração/reload/login. Causa original pendente.
   A nova sonda rastreada publica temporariamente nos quatro paths e recarrega

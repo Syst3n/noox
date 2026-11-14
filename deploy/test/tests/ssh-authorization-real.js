@@ -10,7 +10,7 @@ const { fingerprint } = require('../ssh-host-probe');
 const { planSshAuthorization } = require('../plan-ssh-authorization');
 const { configSnapshot } = require('../plan-ssh-authorization');
 const { installDiagnostic, localProbe } = require('../install-ssh-diagnostic');
-const { validateServiceUnit, parseServiceProperties } = require('../ssh-system-service');
+const { validateServiceUnit, parseServiceProperties, ubuntuSshService } = require('../ssh-system-service');
 const { USER, policy, authorizedKey, inspectEffective } = require('../ssh-authorization');
 let phase = 'fixture-gates', daemon, root, serverLog, sessionStatus, unitDiagnostic, probeSummary, sourceMetadata, installerAudit;
 const env = { PATH: '/usr/sbin:/usr/bin:/sbin:/bin', HOME: '/root', LANG: 'C', LC_ALL: 'C' };
@@ -169,10 +169,10 @@ installDiagnostic({...options,mode:'apply',probe:()=>{throw Error('PROBE_MUST_NO
   const preserved = path.join(tools, 'ssh-diagnostic-f528ce4cf821be9c37ead9bfcf7c9de60a4463c8'); fs.mkdirSync(preserved, { mode: 0o700 });
   const sourceNames = ['install-ssh-diagnostic.js','ssh-system-service.js','ssh-auth-shell.sh','ssh-auth-check.sh','plan-ssh-authorization.js',
     'prepare-account.js','flock.js','account-policy.js','account-layout.js','ssh-authorization.js','ssh-host-probe.js'];
-  for (const name of sourceNames) { const p = path.join(preserved, name); fs.copyFileSync(path.resolve(__dirname, '..', name), p); fs.chownSync(p, 0, 0); fs.chmodSync(p, 0o600); }
+  for (const name of sourceNames) { const p = path.join(preserved, name); fs.copyFileSync(path.resolve(__dirname, '..', name === 'ssh-system-service.js' ? 'tests/fixtures/ssh-system-service-f528ce4c.js' : name), p); fs.chownSync(p, 0, 0); fs.chmodSync(p, 0o600); }
   sourceMetadata = sourceNames.map(name => { const s = fs.statSync(path.join(preserved, name)); return { name, regular: s.isFile(), ownerRoot: s.uid === 0, modePrivate: (s.mode & 0o777) === 0o600, singleLink: s.nlink === 1, boundedSize: s.size <= 131072 }; });
   const probeInput = path.join(root, 'probe-input'); fs.mkdirSync(probeInput, { mode: 0o700 });
-  for (const name of ['probe-ssh-preauth-live.js', 'diagnose-ssh-install.js']) {
+  for (const name of ['probe-ssh-preauth-live.js', 'diagnose-ssh-install.js', 'ssh-system-service.js']) {
     const p = path.join(probeInput, name); fs.copyFileSync(path.resolve(__dirname, '..', name), p); fs.chownSync(p, 0, 0); fs.chmodSync(p, 0o600);
   }
   const { probePreauth } = require(path.join(probeInput, 'probe-ssh-preauth-live.js'));
@@ -224,12 +224,43 @@ probePreauth(options).catch(()=>process.exit(9));
   assert(fs.readFileSync(path.join(base, 'state/account-preparation.json')).equals(originalPreparation));
   assert.equal(ssh(diagnostic).status, 255);
   for (const file of probePaths) assert(!fs.existsSync(file));
+  phase = 'fixed-reload-probe';
+  fs.renameSync(liveRecord, path.join(root, 'recovered-preauth-probe-record.json')); // fixture-only archive
+  const observedTransient = await probePreauth({ ...probeOptions, serviceGate: async label => ({ digest: 'f'.repeat(64),
+    snapshot: { activeState: label === 'immediately-after-reload' ? 'reloading' : 'active', loaded: true, canReload: true } }) });
+  assert.equal(observedTransient.failure.stage, 'service-immediately-after-reload'); assert.equal(observedTransient.baselineRestored, true);
+  const priorBytes = fs.readFileSync(liveRecord), priorPackageHash = JSON.parse(priorBytes).packageHash;
+  // Exercise the corrected waiter against native runner unit/properties, with
+  // state supplied by this disposable daemon adapter, never the global service.
+  let settlingSample = 0, observedSamples = [];
+  const unitDigest = validateServiceUnit(unitText, defaultsText, { ...properties, ActiveState: 'active' });
+  const correctedService = ubuntuSshService({ command: (binary, args) => {
+    assert.equal(binary, '/usr/bin/systemctl'); assert.equal(args[0], 'show');
+    const p = { ...properties, ActiveState: settlingSample++ === 0 ? 'reloading' : 'active' };
+    return Object.entries(p).flatMap(([key, value]) => value.split('\n').map(row => key + '=' + row)).join('\n') + '\n';
+  }, readFile: file => file === '/etc/default/ssh' ? defaultsText : unitText,
+    observe: frame => observedSamples.push(frame) });
+  const fixedOptions = { ...probeOptions, fixedReload: true, priorPackageHash, serviceGate: async label => {
+    observedSamples = []; settlingSample = label === 'immediately-after-reload' ? 0 : 1;
+    await correctedService.settle(unitDigest);
+    if (label === 'immediately-after-reload') assert.deepEqual(observedSamples.map(s => s.activeState), ['reloading', 'active']);
+    return { digest: 'f'.repeat(64), snapshot: observedSamples.at(-1) };
+  } };
+  const fixedResult = await probePreauth({ ...fixedOptions, checkpoint: stage => {
+    if (stage === 'native-policies-after-reload') assert.equal(ssh(diagnostic).status, 255);
+  } });
+  probeSummary = { failure: fixedResult.failure, cleanupFailure: fixedResult.cleanupFailure, baselineRestored: fixedResult.baselineRestored };
+  assert.equal(fixedResult.failure, null); assert.equal(fixedResult.cleanupFailure, null); assert.equal(fixedResult.baselineRestored, true);
+  assert(fs.readFileSync(liveRecord).equals(priorBytes)); assert(fs.readFileSync(journalPath).equals(originalDisabled));
+  assert.equal((await probePreauth({ ...fixedOptions, mode: 'recover' })).baselineRestored, true);
+  assert.equal(ssh(diagnostic).status, 255);
+  for (const file of probePaths) assert(!fs.existsSync(file));
   for (const [db, bytes] of tables) assert.equal(table(db), bytes);
   for (const [file, bytes] of globals) assert.deepEqual(optional(file), bytes);
   assert(fs.readFileSync(config).equals(before)); assert(fs.readFileSync(path.join(base, 'state/account-preparation.json')).equals(ledger));
   for (const file of ACTIVE_PATHS) assert(!fs.existsSync(file));
   assert(!fs.existsSync(BASE)); assert(!fs.existsSync(HOME));
-  console.log('NOOX_DISPOSABLE_SSH_AUTHORIZATION_REAL_OK: install/disable and traced preauth probe, real reloads, denied login throughout preauth, SIGKILL recovery, original journals/account preserved, global and legacy state preserved; fixture only');
+  console.log('NOOX_DISPOSABLE_SSH_AUTHORIZATION_REAL_OK: install/disable and traced preauth probe, real reloads, denied login throughout preauth, bounded reloading-to-active waiter, original evidence preserved, SIGKILL recovery, original journals/account preserved, global and legacy state preserved; fixture only');
 })().catch(error => {
   const code = /^(SSH_AUTH|SSH_INSTALL|SSH_LIVE_PROBE|SSH_REPORT|ACCOUNT)_[A-Z_]+$/.test(error?.message) ? error.message : 'FIXTURE_ASSERTION_FAILED';
   console.error('NOOX_DISPOSABLE_SSH_AUTHORIZATION_REAL_FAILED phase=' + phase + ' code=' + code); process.exitCode = 1;

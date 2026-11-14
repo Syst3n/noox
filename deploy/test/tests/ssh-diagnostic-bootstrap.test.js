@@ -3,6 +3,7 @@ const { test } = require('node:test'), assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os'), crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const sourceRoot = path.resolve(__dirname, '..'), source = fs.readFileSync(path.join(sourceRoot, 'bootstrap-ssh-diagnostic.sh'), 'utf8');
+const pinnedSource = name => path.join(sourceRoot, name === 'ssh-system-service.js' ? 'tests/fixtures/ssh-system-service-f528ce4c.js' : name);
 const manifest = source.split("cat <<'FILES'\n")[1].split('\nFILES')[0].split('\n').map(l => l.split(' '));
 function scenario(fn) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'noox-source-bootstrap-')), base = path.join(root, 'base');
@@ -11,7 +12,7 @@ function scenario(fn) {
     for (const d of ['tools', 'tools/gh-2.103.3', 'tools/gh-2.103.3/bin', 'tools/node-v22.23.5-linux-x64', 'tools/node-v22.23.5-linux-x64/bin', 'github-bootstrap-auth']) fs.mkdirSync(path.join(base, d), { mode: 0o700 });
     fs.writeFileSync(path.join(base, 'github-bootstrap-auth/hosts.yml'), 'DISPOSABLE_AUTH', { mode: 0o600 });
     const state = path.join(root, 'calls.json'); fs.writeFileSync(state, '[]');
-    const sources = Object.fromEntries(manifest.map(([, name]) => [name, fs.readFileSync(path.join(sourceRoot, name)).toString('base64')]));
+    const sources = Object.fromEntries(manifest.map(([, name]) => [name, fs.readFileSync(pinnedSource(name)).toString('base64')]));
     const db = path.join(root, 'sources.json'); fs.writeFileSync(db, JSON.stringify(sources));
     const fake = body => '#!' + process.execPath + '\n' + body;
     fs.writeFileSync(path.join(base, 'tools/gh-2.103.3/bin/gh'), fake(`const fs=require('fs'),a=process.argv.slice(2);if(process.env.GH_TOKEN||process.env.GH_DEBUG||process.env.NODE_OPTIONS)process.exit(90);const m=/^repos\\/Syst3n\\/noox\\/contents\\/deploy\\/test\\/([^?]+)\\?ref=f528ce4cf821be9c37ead9bfcf7c9de60a4463c8$/.exec(a[1]);if(a[0]!=='api'||!m||a.slice(2).join(' ')!=='--jq .content')process.exit(91);console.log(JSON.parse(fs.readFileSync(${JSON.stringify(db)}))[m[1]]);`), { mode: 0o700 });
@@ -25,7 +26,7 @@ function scenario(fn) {
 }
 test('bootstrap manifest matches reviewed source and preserves the verified private version for apply/disable', () => scenario(c => {
   assert.equal(manifest.length, 11);
-  for (const [expected, name] of manifest) assert.equal(crypto.createHash('sha256').update(fs.readFileSync(path.join(sourceRoot, name))).digest('hex'), expected);
+  for (const [expected, name] of manifest) assert.equal(crypto.createHash('sha256').update(fs.readFileSync(pinnedSource(name))).digest('hex'), expected);
   for (const mode of ['--plan', '--apply', '--disable']) { const r = c.run(mode); assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /SOURCE_VERIFIED/); }
   assert.equal(fs.statSync(c.bundle).mode & 0o777, 0o700); assert.equal(fs.readdirSync(c.bundle).length, 11);
   const calls = JSON.parse(fs.readFileSync(c.state)); assert.deepEqual(calls.map(a => a[1]), ['--plan', '--apply', '--disable']);

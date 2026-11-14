@@ -15,7 +15,7 @@ async function scenario(fn) {
     const base = path.join(root, 'base'), tools = path.join(base, 'tools'), state = path.join(base, 'state'), bin = path.join(root, 'bin'), dropins = path.join(root, 'parts');
     fs.mkdirSync(base); for (const d of [tools, state]) fs.mkdirSync(d, { mode: 0o700 }); for (const d of [bin, dropins]) fs.mkdirSync(d);
     const sourceDirectory = path.join(tools, 'source'); fs.mkdirSync(sourceDirectory, { mode: 0o700 });
-    for (const f of files) { const p = path.join(sourceDirectory, f); fs.copyFileSync(path.resolve(__dirname, '..', f), p); fs.chmodSync(p, 0o600); }
+    for (const f of files) { const p = path.join(sourceDirectory, f); fs.copyFileSync(path.resolve(__dirname, '..', f === 'ssh-system-service.js' ? 'tests/fixtures/ssh-system-service-f528ce4c.js' : f), p); fs.chmodSync(p, 0o600); }
     for (const n of ['host', 'client']) execFileSync('/usr/bin/ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', path.join(root, n)]);
     const pub = fs.readFileSync(path.join(root, 'client.pub'), 'utf8'), clientPin = fingerprint(pub.split(' ')[1]);
     const config = path.join(root, 'main'); fs.writeFileSync(config, 'Include ' + dropins + '/*.conf\nHostKey ' + path.join(root, 'host') + '\nUsePAM yes\n', { mode: 0o600 });
@@ -77,4 +77,20 @@ test('changed owned artifacts are preserved with explicit cleanup failure while 
   assert.equal(r.failure.stage, 'published-files'); assert.equal(r.cleanupFailure.code, 'SSH_LIVE_PROBE_OWNED_FILE_CHANGED');
   assert.equal(r.baselineRestored, false); assert.match(fs.readFileSync(c.paths[0], 'utf8'), /PRESERVE_UNKNOWN_BYTES/);
   assert.equal(r.accountChanges, false); assert.equal(r.authenticationAttempted, false);
+}));
+test('fixed-reload probe requires the recorded transient failure, keeps both original records and uses separate recovery source', () => scenario(async c => {
+  c.model.mode = 'transient'; const first = await probePreauth(c.options);
+  assert.equal(first.failure.stage, 'service-immediately-after-reload');
+  const priorPath = path.join(c.base, 'state/ssh-preauth-live-probe.json'), before = fs.readFileSync(priorPath);
+  const priorPackageHash = JSON.parse(before).packageHash;
+  await assert.rejects(probePreauth({ ...c.options, fixedReload: true }), /PRIOR_EVIDENCE_REJECTED/);
+  const options = { ...c.options, fixedReload: true, priorPackageHash };
+  const fixed = await probePreauth(options);
+  assert.equal(fixed.result, 'NOOX_TEST_SSH_RELOAD_FIXED_PROBE'); assert.equal(fixed.failure, null); assert.equal(fixed.cleanupFailure, null);
+  assert.equal(fixed.baselineRestored, true); assert.equal(fixed.authenticationAttempted, false); assert.equal(fixed.accountChanges, false);
+  assert(fs.readFileSync(priorPath).equals(before)); assert(fs.existsSync(path.join(fixed.recoverySource, 'ssh-system-service.js')));
+  assert.match(fixed.recoveryCommand, /--recover-reload-fixed$/);
+  assert.equal((await probePreauth({ ...options, mode: 'recover' })).baselineRestored, true);
+  assert(fs.readFileSync(priorPath).equals(before));
+  await assert.rejects(probePreauth(options), /ALREADY_RECORDED/);
 }));

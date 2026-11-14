@@ -47,14 +47,35 @@ function parseServiceProperties(text) {
   }
   return p;
 }
-function ubuntuSshService() {
-  const check = () => {
-    const text = systemCommand('/usr/bin/systemctl', ['show', 'ssh.service', '--no-pager',
+function ubuntuSshService({ command = systemCommand, readFile = serviceFile,
+  delay = ms => new Promise(resolve => setTimeout(resolve, ms)),
+  observe = () => {} } = {}) {
+  const sample = allowReloading => {
+    const text = command('/usr/bin/systemctl', ['show', 'ssh.service', '--no-pager',
       '--property=LoadState,ActiveState,CanReload,DropInPaths,Environment,FragmentPath,ExecStart,ExecReload']);
     const p = parseServiceProperties(text);
     if (!['/usr/lib/systemd/system/ssh.service', '/lib/systemd/system/ssh.service'].includes(p.FragmentPath)) fail();
-    return validateServiceUnit(serviceFile(p.FragmentPath), serviceFile('/etc/default/ssh'), p);
+    // Only a reload already requested by this caller may be in progress.
+    // All other properties, loaded commands and disk files are rechecked each time.
+    const transient = allowReloading && p.ActiveState === 'reloading';
+    const digest = validateServiceUnit(readFile(p.FragmentPath), readFile('/etc/default/ssh'),
+      transient ? { ...p, ActiveState: 'active' } : p);
+    observe({ activeState: p.ActiveState, loaded: p.LoadState === 'loaded', canReload: p.CanReload === 'yes' });
+    return { digest, activeState: p.ActiveState };
   };
-  return { check, reload: async () => { check(); systemCommand('/usr/bin/systemctl', ['reload', 'ssh.service']); check(); } };
+  const check = () => sample(false).digest;
+  const settle = async expectedDigest => {
+    for (let attempt = 0; attempt <= 50; attempt++) {
+      const state = sample(true);
+      if (state.digest !== expectedDigest) throw Error('SSH_INSTALL_SERVICE_CHANGED');
+      if (state.activeState === 'active') return state.digest;
+      if (attempt === 50) throw Error('SSH_INSTALL_SERVICE_RELOAD_TIMEOUT');
+      await delay(100);
+    }
+  };
+  return { check, settle, reload: async () => {
+    const expectedDigest = check(); command('/usr/bin/systemctl', ['reload', 'ssh.service']);
+    await settle(expectedDigest);
+  } };
 }
 module.exports = { validateServiceUnit, parseServiceProperties, ubuntuSshService };

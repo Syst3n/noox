@@ -227,3 +227,44 @@ Quatro testes novos cobrem sucesso/restauração, falha de reload sem vazamento,
 estado transitório e conteúdo desconhecido preservado. A fixture Ubuntu própria
 exercita publicação/reload reais com login recusado, SIGKILL e recuperação pela
 sonda, preservando os journals e a conta bloqueada. Não usa a VPS ou seus Secrets.
+
+
+## Falha de reload reproduzida e correção
+
+O proprietário executou a sonda do commit a835563b. Ela publicou os quatro
+arquivos, aceitou sintaxe/políticas e executou reload. Imediatamente depois,
+ssh.service estava loaded/recarregável com ActiveState=reloading; o gate antigo
+exigiu active e retornou SSH_INSTALL_SERVICE_REVIEW_REQUIRED. A limpeza terminou
+sem erro, com serviço active, configuração restaurada, conta inalterada e ambos
+os journals anteriores preservados. Isso reproduz a recusa de estado transitório;
+não comprova que etapas posteriores de autenticação já estejam funcionando.
+
+O módulo atual ssh-system-service.js mantém check() estrito antes do reload.
+Após um reload solicitado, settle() permite somente reloading enquanto aguarda
+active, com no máximo 50 esperas de 100 ms entre consultas. Cada consulta revalida
+unit/defaults, comandos carregados, ausência de drop-ins/Environment e o digest
+anterior. Estado failed/inactive/activating/deactivating, alteração estrutural,
+digest diferente ou timeout recusam a operação. Não repete reload, start ou restart.
+
+`probe-ssh-preauth-live.js --probe-reload-fixed` usa esse módulo corrigido e exige
+a evidência terminal da sonda anterior: fonte pública com packageHash
+17284d4884e0dad61a0d81b1c37de36c96905502658791763ee789d55339178a,
+recusa imediatamente após reload com reloading e limpeza concluída. Confere que
+os hashes do journal disabled original e da preparação continuam correspondendo.
+Usa registro novo `state/ssh-preauth-reload-fixed.json` e preserva byte a byte o
+registro da sonda anterior. Publicação/validação/limpeza são as mesmas, com conta
+sempre expirada/nologin e nenhuma tentativa de autenticação.
+
+Preserva três fontes (sonda, coletor e módulo corrigido) antes das alterações.
+A recuperação usa --recover-reload-fixed dessa versão preservada. Não oferece
+reset/reaplicação sobre registro parcial ou terminado. O bootstrap legado e sua
+fonte f528ce4c continuam imutáveis na VPS e não recebem essa correção; não usar
+seu --apply para tentar novamente. Fixtures guardam uma cópia exata do módulo
+antigo para testar downloads/recuperações imutáveis e não substituem seus pins.
+
+Treze testes novos do serviço reproduzem reloading→active, timeout, preflight
+estrito, cinco estados indevidos e mudanças de unit/defaults/comandos/políticas.
+Um teste novo da sonda confere evidência exigida, registro separado, recuperação
+e preservação. A fixture Ubuntu amplia o ensaio com daemon próprio, transição
+simulada nos metadados reais do unit, login recusado e evidência antiga intacta.
+O estado simulado nessa fixture não altera o serviço global do runner.

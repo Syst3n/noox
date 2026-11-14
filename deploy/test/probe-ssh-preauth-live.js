@@ -76,7 +76,7 @@ function safeError(error, stage) {
 function accountClosed(report) { return report.journalPhase === 'disabled' && Object.values(report.account).every(v => v === true); }
 function restored(report) { return accountClosed(report) && report.ownedArtifactsAbsent && report.configurationUnchanged &&
   report.otherPoliciesPreserved.root && report.otherPoliciesPreserved.nooxdeploy && report.sshServiceActive; }
-async function probePreauth({ mode = 'probe', base = BASE, owner = 0, home = '/var/lib/nooxdeploy-ci',
+async function probePreauth({ mode = 'probe', fixedReload = false, priorPackageHash = '17284d4884e0dad61a0d81b1c37de36c96905502658791763ee789d55339178a', base = BASE, owner = 0, home = '/var/lib/nooxdeploy-ci',
   config = '/etc/ssh/sshd_config', dropins = '/etc/ssh/sshd_config.d', paths = DEFAULT_PATHS,
   configurationPin = CONFIG_PIN, clientPin, planOptions = {}, shellBytes,
   sourceDirectory = path.join(base, 'tools/ssh-diagnostic-' + SOURCE), command = native,
@@ -104,26 +104,37 @@ async function probePreauth({ mode = 'probe', base = BASE, owner = 0, home = '/v
   ];
   if (!Array.isArray(old.files) || old.files.length !== 4 || artifacts.some((a, i) => old.files[i].path !== a.path || old.files[i].mode !== a.mode || old.files[i].digest !== hash(a.bytes))) fail('SSH_LIVE_PROBE_MANIFEST_REJECTED');
   const self = read(__filename, owner, [0o600, 0o644]), collector = read(path.join(__dirname, 'diagnose-ssh-install.js'), owner, [0o600, 0o644]);
+  const fixedServiceBytes = fixedReload ? read(path.join(__dirname, 'ssh-system-service.js'), owner, [0o600, 0o644]) : null;
+  const packageFiles = [['probe-ssh-preauth-live.js', self], ['diagnose-ssh-install.js', collector], ...(fixedReload ? [['ssh-system-service.js', fixedServiceBytes]] : [])];
   const errorCodes = new Set([...Object.keys(require('node:os').constants.errno),
-    ...[self, ...Object.values(source)].flatMap(bytes => [...bytes.toString().matchAll(/['"]((?:SSH_LIVE_PROBE|SSH_AUTH|SSH_INSTALL|ACCOUNT)_[A-Z_]+)['"]/g)].map(m => m[1]))]);
-  const packageHash = hash(Buffer.concat([self, Buffer.from('\0'), collector]));
+    ...[self, ...(fixedReload ? [fixedServiceBytes] : []), ...Object.values(source)].flatMap(bytes => [...bytes.toString().matchAll(/['"]((?:SSH_LIVE_PROBE|SSH_AUTH|SSH_INSTALL|ACCOUNT)_[A-Z_]+)['"]/g)].map(m => m[1]))]);
+  const packageHash = hash(Buffer.concat([self, Buffer.from('\0'), collector, ...(fixedReload ? [Buffer.from('\0'), fixedServiceBytes] : [])]));
   const recoveryDir = path.join(tools, 'ssh-preauth-probe-' + packageHash);
-  const probePath = path.join(state, 'ssh-preauth-live-probe.json');
+  const probePath = path.join(state, fixedReload ? 'ssh-preauth-reload-fixed.json' : 'ssh-preauth-live-probe.json');
   const persistSource = () => {
     if (!exists(recoveryDir)) {
       fs.mkdirSync(recoveryDir, { mode: 0o700 }); fs.chmodSync(recoveryDir, 0o700);
-      for (const [name, bytes] of [['probe-ssh-preauth-live.js', self], ['diagnose-ssh-install.js', collector]]) {
+      for (const [name, bytes] of packageFiles) {
         const fd = fs.openSync(path.join(recoveryDir, name), fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, 0o600);
         try { fs.writeFileSync(fd, bytes); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
       }
       syncDir(recoveryDir); syncDir(tools);
     }
     dir(recoveryDir, owner, 0o700);
-    if (fs.readdirSync(recoveryDir).length !== 2 || hash(read(path.join(recoveryDir, 'probe-ssh-preauth-live.js'), owner, [0o600])) !== hash(self) ||
-      hash(read(path.join(recoveryDir, 'diagnose-ssh-install.js'), owner, [0o600])) !== hash(collector)) fail('SSH_LIVE_PROBE_RECOVERY_SOURCE_REJECTED');
+    if (fs.readdirSync(recoveryDir).length !== packageFiles.length || packageFiles.some(([name, bytes]) =>
+      hash(read(path.join(recoveryDir, name), owner, [0o600])) !== hash(bytes))) fail('SSH_LIVE_PROBE_RECOVERY_SOURCE_REJECTED');
   };
   const baselineBytesPreserved = () => hash(read(originalPath, owner, [0o600])) === hash(originalBytes) && hash(read(prepPath, owner, [0o600])) === hash(prepBytes);
   return exclusive(state, owner)(async assertHeld => {
+    if (fixedReload) {
+      const prior = JSON.parse(read(path.join(state, 'ssh-preauth-live-probe.json'), owner, [0o600]));
+      if (prior.version !== 1 || prior.purpose !== 'noox-ssh-preauth-probe-v1' || prior.packageHash !== priorPackageHash ||
+          prior.phase !== 'baseline-restored' || prior.originalHash !== hash(originalBytes) || prior.preparationHash !== hash(prepBytes) ||
+          prior.failure?.stage !== 'service-immediately-after-reload' || prior.failure?.code !== 'SSH_INSTALL_SERVICE_REVIEW_REQUIRED' ||
+          prior.cleanupFailure !== null || prior.recordFailure !== null || prior.reloadRequested !== true ||
+          !Array.isArray(prior.services) || !prior.services.some(v => v.label === 'immediately-after-reload' && v.activeState === 'reloading' && v.loaded === true && v.canReload === true))
+        fail('SSH_LIVE_PROBE_PRIOR_EVIDENCE_REJECTED');
+    }
     let j, lastWritten;
     if (exists(probePath)) {
       const bytes = read(probePath, owner, [0o600]); j = JSON.parse(bytes); lastWritten = hash(bytes);
@@ -131,7 +142,7 @@ async function probePreauth({ mode = 'probe', base = BASE, owner = 0, home = '/v
       if (j.version !== 1 || j.purpose !== 'noox-ssh-preauth-probe-v1' || j.packageHash !== packageHash || j.originalHash !== hash(originalBytes) || j.preparationHash !== hash(prepBytes) ||
           !/^[a-f0-9]{32}$/.test(j.id) || !Array.isArray(j.files) || j.files.length !== 4 || !Array.isArray(j.steps) || !Array.isArray(j.services) ||
           !['intent', 'preauth-complete', 'cleanup-intent', 'baseline-restored'].includes(j.phase) || typeof j.reloadRequested !== 'boolean' ||
-          typeof j.current !== 'string' || !/^[a-z0-9-]{1,96}$/.test(j.current) || j.steps.length > 200 || j.services.length > 80 ||
+          typeof j.current !== 'string' || !/^[a-z0-9-]{1,96}$/.test(j.current) || j.steps.length > 200 || j.services.length > 160 ||
           j.steps.some(s => !STAGES.has(s)) || !Array.isArray(j.createdDirs) || j.createdDirs.length > 3) fail('SSH_LIVE_PROBE_RECORD_REJECTED');
       artifacts.forEach((a, i) => { const { identity, ...fields } = j.files[i];
         if (JSON.stringify(fields) !== JSON.stringify({ path: a.path, mode: a.mode, digest: hash(a.bytes), tmp: a.path + '.noox-probe-' + j.id }) ||
@@ -165,7 +176,19 @@ async function probePreauth({ mode = 'probe', base = BASE, owner = 0, home = '/v
       policy.inspectEffective(effective('nooxdeploy-ci'), paths[0], paths[2]);
       checked(command('/usr/sbin/sshd', ['-t', '-f', config]));
     };
+    let serviceLabel;
+    const fixedService = fixedReload && !serviceGate ? require('./ssh-system-service').ubuntuSshService({
+      command: (binary, args) => checked(command(binary, args)),
+      observe: frame => { j.services.push({ label: serviceLabel, ...frame }); save(); },
+    }) : null;
     const gate = async label => {
+      if (fixedService) {
+        serviceLabel = label;
+        const digest = ['immediately-after-reload', 'cleanup-before-reload', 'cleanup-after-reload'].includes(label) ?
+          await fixedService.settle(old.serviceDigest) : fixedService.check();
+        if (digest !== old.serviceDigest) fail('SSH_LIVE_PROBE_SERVICE_CHANGED');
+        return;
+      }
       if (serviceGate) {
         const frame = await serviceGate(label); j.services.push({ label, ...frame.snapshot }); save();
         if (frame.digest !== old.serviceDigest) fail('SSH_LIVE_PROBE_SERVICE_CHANGED');
@@ -276,18 +299,18 @@ async function probePreauth({ mode = 'probe', base = BASE, owner = 0, home = '/v
       ...(f.command ? { command: { status: Number.isInteger(f.command.status) ? f.command.status : null,
         stderrCategory: ['none', 'daemon-reload-warning', 'unsupported-option', 'bus-unavailable', 'reload-job-failed', 'stderr-present'].includes(f.command.stderrCategory) ? f.command.stderrCategory : 'not-classified',
         errno: /^[A-Z][A-Z0-9_]{1,63}$/.test(f.command.errno || '') ? f.command.errno : null } } : {}) } : null;
-    return { result: 'NOOX_TEST_SSH_PREAUTH_LIVE_PROBE', phase: j.phase, failure: cleanFailure(j.failure), cleanupFailure: cleanFailure(j.cleanupFailure), recordFailure: cleanFailure(j.recordFailure),
+    return { result: fixedReload ? 'NOOX_TEST_SSH_RELOAD_FIXED_PROBE' : 'NOOX_TEST_SSH_PREAUTH_LIVE_PROBE', phase: j.phase, failure: cleanFailure(j.failure), cleanupFailure: cleanFailure(j.cleanupFailure), recordFailure: cleanFailure(j.recordFailure),
       completedSteps: j.steps, serviceObservations: j.services.map(s => ({ label: ['before-publication', 'before-reload', 'immediately-after-reload', 'cleanup-before-reload', 'cleanup-after-reload'].includes(s.label) ? s.label : 'unknown',
         activeState: ['active', 'reloading', 'activating', 'deactivating', 'inactive', 'failed'].includes(s.activeState) ? s.activeState : 'unknown',
         loaded: s.loaded === true, canReload: s.canReload === true })), originalJournalPreserved: baselineBytesPreserved(),
       baselineRestored: j.phase === 'baseline-restored', accountChanges: false, authenticationAttempted: false,
       reloadRequested: j.reloadRequested, recoverySource: recoveryDir,
-      recoveryCommand: '/opt/noox-test-deploy/tools/node-v22.23.5-linux-x64/bin/node ' + path.join(recoveryDir, 'probe-ssh-preauth-live.js') + ' --recover' };
+      recoveryCommand: '/opt/noox-test-deploy/tools/node-v22.23.5-linux-x64/bin/node ' + path.join(recoveryDir, 'probe-ssh-preauth-live.js') + (fixedReload ? ' --recover-reload-fixed' : ' --recover') };
   });
 }
 if (require.main === module) (async () => {
-  if (process.argv.length !== 3 || !['--probe', '--recover'].includes(process.argv[2])) fail('SSH_LIVE_PROBE_USAGE_REJECTED');
+  if (process.argv.length !== 3 || !['--probe', '--recover', '--probe-reload-fixed', '--recover-reload-fixed'].includes(process.argv[2])) fail('SSH_LIVE_PROBE_USAGE_REJECTED');
   if (Number(process.versions.node.split('.')[0]) < 22) fail('SSH_LIVE_PROBE_NODE_22_REQUIRED');
-  process.umask(0o077); console.log(JSON.stringify(await probePreauth({ mode: process.argv[2].slice(2) })));
+  process.umask(0o077); console.log(JSON.stringify(await probePreauth({ mode: process.argv[2].startsWith('--recover') ? 'recover' : 'probe', fixedReload: process.argv[2].endsWith('-reload-fixed') })));
 })().catch(e => { console.error(safeError(e, 'entry').code); process.exitCode = 1; });
 module.exports = { probePreauth };
