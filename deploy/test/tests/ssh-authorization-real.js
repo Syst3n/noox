@@ -12,7 +12,7 @@ const { configSnapshot } = require('../plan-ssh-authorization');
 const { installDiagnostic, localProbe } = require('../install-ssh-diagnostic');
 const { validateServiceUnit, parseServiceProperties } = require('../ssh-system-service');
 const { USER, policy, authorizedKey, inspectEffective } = require('../ssh-authorization');
-let phase = 'fixture-gates', daemon, root, serverLog, sessionStatus, unitDiagnostic, probeSummary;
+let phase = 'fixture-gates', daemon, root, serverLog, sessionStatus, unitDiagnostic, probeSummary, sourceMetadata, installerAudit;
 const env = { PATH: '/usr/sbin:/usr/bin:/sbin:/bin', HOME: '/root', LANG: 'C', LC_ALL: 'C' };
 function run(binary, args, input) { return spawnSync(binary, args, { input, encoding: 'utf8', timeout: 10000, env, maxBuffer: 1024 * 1024 }); }
 function required(binary, args) { const r = run(binary, args); assert.equal(r.status, 0, 'fixture command failed'); return r.stdout; }
@@ -96,7 +96,7 @@ async function unusedPort() {
   const shell = path.join(root, 'auth-shell'), aliasKnown = path.join(root, 'alias_known_hosts');
   fs.writeFileSync(aliasKnown, 'test.noox.livesysten.tech ' + hostPub.trim().split(/\s+/).slice(0, 2).join(' ') + '\n', { mode: 0o600 });
   const shellBytes = fs.readFileSync(path.resolve(__dirname, '../ssh-auth-shell.sh'), 'utf8').replaceAll('/usr/local/libexec/noox-test-auth-check', command);
-  const installOptions = { base, home, config, dropins, forced: command, keyfile, dropin, shell, shellBytes, clientPin,
+  const installOptions = { audit: code => { installerAudit = code; }, base, home, config, dropins, forced: command, keyfile, dropin, shell, shellBytes, clientPin,
     configurationPin: configSnapshot(config, dropins, 0).digest, planOptions: { hostPublic: path.join(root, 'host.pub'), hostPin },
     service: { check: () => 'f'.repeat(64), reload: async () => { daemon.kill('SIGHUP'); await wait(200); assert.equal(daemon.exitCode, null); } },
     probe: () => localProbe({ base, port, hostPin, knownHosts: aliasKnown, key: path.join(root, 'client') }) };
@@ -170,6 +170,7 @@ installDiagnostic({...options,mode:'apply',probe:()=>{throw Error('PROBE_MUST_NO
   const sourceNames = ['install-ssh-diagnostic.js','ssh-system-service.js','ssh-auth-shell.sh','ssh-auth-check.sh','plan-ssh-authorization.js',
     'prepare-account.js','flock.js','account-policy.js','account-layout.js','ssh-authorization.js','ssh-host-probe.js'];
   for (const name of sourceNames) { const p = path.join(preserved, name); fs.copyFileSync(path.resolve(__dirname, '..', name), p); fs.chmodSync(p, 0o600); }
+  sourceMetadata = sourceNames.map(name => { const s = fs.statSync(path.join(preserved, name)); return { name, regular: s.isFile(), ownerRoot: s.uid === 0, modePrivate: (s.mode & 0o777) === 0o600, singleLink: s.nlink === 1, boundedSize: s.size <= 131072 }; });
   const probeInput = path.join(root, 'probe-input'); fs.mkdirSync(probeInput, { mode: 0o700 });
   for (const name of ['probe-ssh-preauth-live.js', 'diagnose-ssh-install.js']) {
     const p = path.join(probeInput, name); fs.copyFileSync(path.resolve(__dirname, '..', name), p); fs.chmodSync(p, 0o600);
@@ -232,6 +233,8 @@ probePreauth(options).catch(()=>process.exit(9));
 })().catch(error => {
   const code = /^(SSH_AUTH|SSH_INSTALL|SSH_LIVE_PROBE|SSH_REPORT|ACCOUNT)_[A-Z_]+$/.test(error?.message) ? error.message : 'FIXTURE_ASSERTION_FAILED';
   console.error('NOOX_DISPOSABLE_SSH_AUTHORIZATION_REAL_FAILED phase=' + phase + ' code=' + code); process.exitCode = 1;
+  if (installerAudit) console.error(JSON.stringify({ fixtureOnly: true, installerAudit }));
+  if (phase.startsWith('traced-preauth') && sourceMetadata) console.error(JSON.stringify({ fixtureOnly: true, sourceMetadata }));
   if (phase.startsWith('traced-preauth') && probeSummary) console.error(JSON.stringify({ fixtureOnly: true, ...probeSummary, sourceFile: /^[a-z-]+\.(?:js|sh)$/.test(error?.sourceFile || '') ? error.sourceFile : null, probeCallSites: [...String(error?.stack || '').matchAll(/probe-ssh-preauth-live\.js:(\d+):(\d+)/g)].map(m => m[1] + ':' + m[2]) }));
   if (phase === 'packaged-service-format') console.error(JSON.stringify(unitDiagnostic || { fixtureOnly: true, metadataUnavailable: true }));
   if (phase === 'authenticated-session') {
