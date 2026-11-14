@@ -232,7 +232,7 @@ probePreauth(options).catch(()=>process.exit(9));
 })().catch(error => {
   const code = /^(SSH_AUTH|SSH_INSTALL|SSH_LIVE_PROBE|SSH_REPORT|ACCOUNT)_[A-Z_]+$/.test(error?.message) ? error.message : 'FIXTURE_ASSERTION_FAILED';
   console.error('NOOX_DISPOSABLE_SSH_AUTHORIZATION_REAL_FAILED phase=' + phase + ' code=' + code); process.exitCode = 1;
-  if (phase.startsWith('traced-preauth') && probeSummary) console.error(JSON.stringify({ fixtureOnly: true, ...probeSummary, probeCallSites: [...String(error?.stack || '').matchAll(/probe-ssh-preauth-live\.js:(\d+):(\d+)/g)].map(m => m[1] + ':' + m[2]) }));
+  if (phase.startsWith('traced-preauth') && probeSummary) console.error(JSON.stringify({ fixtureOnly: true, ...probeSummary, sourceFile: /^[a-z-]+\.(?:js|sh)$/.test(error?.sourceFile || '') ? error.sourceFile : null, probeCallSites: [...String(error?.stack || '').matchAll(/probe-ssh-preauth-live\.js:(\d+):(\d+)/g)].map(m => m[1] + ':' + m[2]) }));
   if (phase === 'packaged-service-format') console.error(JSON.stringify(unitDiagnostic || { fixtureOnly: true, metadataUnavailable: true }));
   if (phase === 'authenticated-session') {
     const log = serverLog && fs.existsSync(serverLog) ? fs.readFileSync(serverLog, 'utf8') : '';

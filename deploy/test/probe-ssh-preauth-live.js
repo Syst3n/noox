@@ -30,7 +30,13 @@ const exists = file => { try { fs.lstatSync(file); return true; } catch (e) { if
 function read(file, owner, modes, limit = 131072) {
   if (fs.realpathSync(file) !== file) fail('SSH_LIVE_PROBE_UNSAFE_FILE');
   const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
-  try { const s = fs.fstatSync(fd); if (!s.isFile() || s.uid !== owner || s.nlink !== 1 || !modes.includes(s.mode & 0o777) || s.size > limit) fail('SSH_LIVE_PROBE_UNSAFE_FILE'); return fs.readFileSync(fd); }
+  try { const s = fs.fstatSync(fd);
+    if (!s.isFile()) fail('SSH_LIVE_PROBE_FILE_TYPE_REJECTED');
+    if (s.uid !== owner) fail('SSH_LIVE_PROBE_FILE_OWNER_REJECTED');
+    if (s.nlink !== 1) fail('SSH_LIVE_PROBE_FILE_LINKS_REJECTED');
+    if (!modes.includes(s.mode & 0o777)) fail('SSH_LIVE_PROBE_FILE_MODE_REJECTED');
+    if (s.size > limit) fail('SSH_LIVE_PROBE_FILE_SIZE_REJECTED');
+    return fs.readFileSync(fd); }
   finally { fs.closeSync(fd); }
 }
 function dir(file, owner, mode) {
@@ -80,7 +86,7 @@ async function probePreauth({ mode = 'probe', base = BASE, owner = 0, home = '/v
   const state = path.join(base, 'state'), tools = path.join(base, 'tools'); dir(state, owner, 0o700); dir(tools, owner, 0o700); dir(sourceDirectory, owner, 0o700);
   if (fs.readdirSync(sourceDirectory).length !== Object.keys(PINS).length) fail('SSH_LIVE_PROBE_SOURCE_REJECTED');
   const source = {};
-  for (const [name, digest] of Object.entries(PINS)) { source[name] = read(path.join(sourceDirectory, name), owner, [0o600]); if (hash(source[name]) !== digest) fail('SSH_LIVE_PROBE_SOURCE_REJECTED'); }
+  for (const [name, digest] of Object.entries(PINS)) { try { source[name] = read(path.join(sourceDirectory, name), owner, [0o600]); } catch (e) { e.sourceFile = name; throw e; } if (hash(source[name]) !== digest) fail('SSH_LIVE_PROBE_SOURCE_REJECTED'); }
   const policy = require(path.join(sourceDirectory, 'ssh-authorization.js'));
   const sourcePlan = require(path.join(sourceDirectory, 'plan-ssh-authorization.js'));
   const sourceService = require(path.join(sourceDirectory, 'ssh-system-service.js'));
