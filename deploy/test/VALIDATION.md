@@ -1,5 +1,54 @@
 # Validação desta entrega
 
+- O proprietário confirmou V2_READY na VPS: diagnóstico local autenticado,
+  UID 500, pin esperado, sudo/deploy negados, dados/registro anterior preservados
+  e nenhuma falha de auditoria. O novo workflow faz uma única autenticação externa
+  ao comando fixo com nonce, usando o Secret somente no runner. Nove testes novos
+  usam chaves descartáveis, cliente SSH simulado e ssh-keygen real; conferem pins,
+  resposta exata, gates de contexto e limpeza, sem acesso à VPS. CI real pendente.
+
+- A fonte V2 passou no CI 43549049291: 356 testes padrão, 24 cenários Docker e
+  fixtures Ubuntu de conta/SSH, incluindo instalação/reuso/desativação, sessão
+  restrita real e SIGKILL/recuperação com históricos preservados. O bootstrap
+  adiciona três testes de fonte/checksums, recuperação sem auth e não sobrescrita.
+  A instalação V2 foi posteriormente confirmada pelo proprietário; o acesso
+  externo do CI tem conferência separada.
+
+- O proprietário confirmou a sonda corrigida na VPS: todas as etapas concluídas,
+  nenhuma falha, baseline restaurado e conta inalterada. Esta revisão prepara a
+  instalação V2 em journal novo e auditoria sanitizada, exigindo essa evidência
+  e preservando os três registros históricos. Dez testes adicionais exercitam
+  o instalador V2; a fixture Ubuntu amplia sessão real e SIGKILL/recuperação.
+  A validação CI desta revisão deve ser consultada separadamente.
+
+- O relatório real da VPS reproduziu reloading imediatamente após reload e a
+  recusa do gate antigo; baseline restaurado sem falha, conta inalterada e sem
+  autenticação. A correção mantém preflight estrito e valida cada leitura durante
+  uma espera limitada por active. Treze testes novos cobrem a espera e recusas;
+  um testa a sonda corrigida com evidência prévia obrigatória e registro separado.
+  O CI desta revisão deve ser consultado separadamente. O bootstrap/fonte antigo
+  permanece imutável; não reaplicar nem apagar journals.
+
+- O proprietário confirmou o ensaio privado: sintaxe e políticas aceitas,
+  baseline preservado, nenhuma alteração/reload/login. Causa original pendente.
+  A nova sonda rastreada publica temporariamente nos quatro paths e recarrega
+  SSH mantendo a conta expirada/nologin. Quatro testes novos cobrem restauração,
+  falha original separada da limpeza, estado transitório e evidência preservada.
+  O job Ubuntu acrescenta reload real, login recusado e SIGKILL/recuperação;
+  CI desta revisão deve ser consultado separadamente. Journal antigo intacto.
+  [SSH-DIAGNOSTIC-INSTALL.md](SSH-DIAGNOSTIC-INSTALL.md) descreve os efeitos.
+
+- Cinco testes desta revisão cobrem o ensaio privado de pré-autenticação com
+  sshd nativo e o fallback limitado de auth.log. O relatório real da VPS confirmou
+  rollback completo, mas a causa original ainda está pendente. O ensaio não
+  repete a instalação nem recarrega/habilita acesso de produção.
+
+- Esta revisão acrescenta 20 testes do instalador e três do bootstrap de fonte
+  preservada do diagnóstico SSH, e amplia o
+  job Ubuntu para executar install/reload/disable, falha de reload e SIGKILL real.
+  A versão anterior passou 297 testes padrão e 24 cenários Docker no run
+  43336537911. Detalhes em [SSH-DIAGNOSTIC-INSTALL.md](SSH-DIAGNOSTIC-INSTALL.md).
+
 - A conferência real do Secret SSH passou no run 43311591247 e a suíte anterior
   passou 278 testes padrão e 24 cenários Docker no run 43311602729.
   Esta revisão adiciona 19 testes de política/plan SSH e um job de sessões SSH

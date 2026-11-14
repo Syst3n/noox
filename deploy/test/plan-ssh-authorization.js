@@ -28,11 +28,11 @@ function runSshd(args, input) {
   if (r.error || r.status !== 0 || r.stderr) fail('SSH_AUTH_SSHD_CHECK_FAILED');
   return r.stdout;
 }
-function configSnapshot(config, dropins, owner) {
+function configSnapshot(config, dropins, owner, verifiedOwnDropin) {
   trustedDir(path.dirname(config), owner); trustedDir(dropins, owner);
   const main = read(config, owner, [0o600, 0o644]);
   const include = 'Include ' + dropins + '/*.conf';
-  const files = [config, ...fs.readdirSync(dropins).filter(name => name.endsWith('.conf')).sort().map(name => path.join(dropins, name))];
+  const files = [config, ...fs.readdirSync(dropins).filter(name => name.endsWith('.conf')).sort().map(name => path.join(dropins, name)).filter(file => file !== verifiedOwnDropin)];
   let includes = 0, total = 0;
   const hash = crypto.createHash('sha256');
   for (const file of files) {
@@ -93,4 +93,4 @@ if (require.main === module) (async () => {
   // Raw NSS, configuration, key and subprocess diagnostics never leave the owner terminal.
   console.error(/^SSH_AUTH_[A-Z_]+$/.test(error?.message) ? error.message : 'SSH_AUTH_PLAN_FAILED'); process.exitCode = 1;
 });
-module.exports = { planSshAuthorization, configSnapshot };
+module.exports = { planSshAuthorization, configSnapshot, trustedDir, read, runSshd };
