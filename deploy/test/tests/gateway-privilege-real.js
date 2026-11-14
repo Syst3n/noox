@@ -26,9 +26,9 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
  for(const d of ['state','tools','control','ssh-client-bootstrap','tools/node-v22.23.5-linux-x64','tools/node-v22.23.5-linux-x64/bin']){
   const mode=d==='control'?0o755:0o700;fs.mkdirSync(path.join(BASE,d),{mode});fs.chmodSync(path.join(BASE,d),mode);
  }
- const node=BASE+'/tools/node-v22.23.5-linux-x64/bin/node';fs.copyFileSync(process.execPath,node);fs.chmodSync(node,0o700);
+ const node=BASE+'/tools/node-v22.23.5-linux-x64/bin/node';fs.copyFileSync(process.execPath,node);fs.chownSync(node,0,0);fs.chmodSync(node,0o700);
  const source=path.join(root,'source');fs.mkdirSync(source,{mode:0o700});fs.chmodSync(source,0o700);
- for(const name of [...FILES,'ssh-auth-check.sh','ssh-auth-shell.sh']){fs.copyFileSync(path.resolve(__dirname,'..',name),path.join(source,name));fs.chmodSync(path.join(source,name),0o600)}
+ for(const name of [...FILES,'ssh-auth-check.sh','ssh-auth-shell.sh']){const p=path.join(source,name);fs.copyFileSync(path.resolve(__dirname,'..',name),p);fs.chownSync(p,0,0);fs.chmodSync(p,0o600)}
  if(!fs.existsSync('/usr/local/libexec'))fs.mkdirSync('/usr/local/libexec',{mode:0o755});
  write(AUTH,fs.readFileSync(path.join(source,'ssh-auth-check.sh')),0o755);write(SHELL,fs.readFileSync(path.join(source,'ssh-auth-shell.sh')),0o755);
  phase='account';must('/usr/sbin/groupadd',['--gid','500','nooxdeploy-ci']);
