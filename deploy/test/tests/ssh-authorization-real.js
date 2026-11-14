@@ -12,7 +12,7 @@ const { configSnapshot } = require('../plan-ssh-authorization');
 const { installDiagnostic, localProbe } = require('../install-ssh-diagnostic');
 const { validateServiceUnit, parseServiceProperties, ubuntuSshService } = require('../ssh-system-service');
 const { USER, policy, authorizedKey, inspectEffective } = require('../ssh-authorization');
-let phase = 'fixture-gates', daemon, root, serverLog, sessionStatus, unitDiagnostic, probeSummary, sourceMetadata, installerAudit;
+let phase = 'fixture-gates', daemon, root, serverLog, sessionStatus, unitDiagnostic, probeSummary, sourceMetadata, installerAudit, nativeCommandFailure, installerStage;
 const env = { PATH: '/usr/sbin:/usr/bin:/sbin:/bin', HOME: '/root', LANG: 'C', LC_ALL: 'C' };
 function run(binary, args, input) { return spawnSync(binary, args, { input, encoding: 'utf8', timeout: 10000, env, maxBuffer: 1024 * 1024 }); }
 function required(binary, args) { const r = run(binary, args); assert.equal(r.status, 0, 'fixture command failed'); return r.stdout; }
@@ -96,13 +96,24 @@ async function unusedPort() {
   const shell = path.join(root, 'auth-shell'), aliasKnown = path.join(root, 'alias_known_hosts');
   fs.writeFileSync(aliasKnown, 'test.noox.livesysten.tech ' + hostPub.trim().split(/\s+/).slice(0, 2).join(' ') + '\n', { mode: 0o600 });
   const shellBytes = fs.readFileSync(path.resolve(__dirname, '../ssh-auth-shell.sh'), 'utf8').replaceAll('/usr/local/libexec/noox-test-auth-check', command);
-  const installOptions = { audit: code => { installerAudit = code; }, base, home, config, dropins, forced: command, keyfile, dropin, shell, shellBytes, clientPin,
+  const fixtureSystem = (binary, args) => {
+    const r = run(binary, args), denied = binary === '/usr/bin/sudo' && [0, 1].includes(r.status) &&
+      /^User nooxdeploy-ci is not allowed to run sudo on [A-Za-z0-9_.-]+\.\n?$/.test(r.stdout || '');
+    if (r.error || (r.status !== 0 && !denied) || r.stderr) {
+      nativeCommandFailure = { binary: path.basename(binary), operation: ['passwd', 'group', 'shadow'].includes(args[0]) ? args[0] : 'fixed-operation',
+        status: r.status, timedOut: r.error?.code === 'ETIMEDOUT', stderrPresent: Boolean(r.stderr),
+        accountBusy: /currently used by process/.test(r.stderr || ''), hostResolution: /unable to resolve host/.test(r.stderr || '') };
+      throw Error('SSH_INSTALL_SYSTEM_CHECK_FAILED');
+    }
+    return r.stdout;
+  };
+  const installOptions = { command: fixtureSystem, checkpoint: p => { installerStage = p; }, audit: code => { installerAudit = code; }, base, home, config, dropins, forced: command, keyfile, dropin, shell, shellBytes, clientPin,
     configurationPin: configSnapshot(config, dropins, 0).digest, planOptions: { hostPublic: path.join(root, 'host.pub'), hostPin },
     service: { check: () => 'f'.repeat(64), reload: async () => { daemon.kill('SIGHUP'); await wait(200); assert.equal(daemon.exitCode, null); } },
     probe: () => localProbe({ base, port, hostPin, knownHosts: aliasKnown, key: path.join(root, 'client') }) };
   assert.equal((await installDiagnostic(installOptions)).result, 'NOOX_TEST_SSH_DIAGNOSTIC_INSTALL_PLAN_READY');
   assert.equal((await installDiagnostic({ ...installOptions, mode: 'apply', checkpoint: p => {
-    if (p === 'ssh-reloaded') assert.equal(ssh(diagnostic).status, 255);
+    installerStage = p; if (p === 'ssh-reloaded') assert.equal(ssh(diagnostic).status, 255);
   } })).result, 'NOOX_TEST_SSH_DIAGNOSTIC_READY');
   inspectEffective(required('/usr/sbin/sshd', ['-T', '-f', config, '-C', 'user=' + USER + ',host=localhost,addr=127.0.0.1']), command, keyfile);
   assert.equal(required('/usr/bin/getent', ['passwd', USER]).trim().split(':')[6], shell);
@@ -264,7 +275,7 @@ probePreauth(options).catch(()=>process.exit(9));
 })().catch(error => {
   const code = /^(SSH_AUTH|SSH_INSTALL|SSH_LIVE_PROBE|SSH_REPORT|ACCOUNT)_[A-Z_]+$/.test(error?.message) ? error.message : 'FIXTURE_ASSERTION_FAILED';
   console.error('NOOX_DISPOSABLE_SSH_AUTHORIZATION_REAL_FAILED phase=' + phase + ' code=' + code); process.exitCode = 1;
-  if (installerAudit) console.error(JSON.stringify({ fixtureOnly: true, installerAudit }));
+  if (installerAudit) console.error(JSON.stringify({ fixtureOnly: true, installerAudit, installerStage, nativeCommandFailure }));
   if (phase.startsWith('traced-preauth') && sourceMetadata) console.error(JSON.stringify({ fixtureOnly: true, sourceMetadata }));
   if (phase.startsWith('traced-preauth') && probeSummary) console.error(JSON.stringify({ fixtureOnly: true, ...probeSummary, sourceFile: /^[a-z-]+\.(?:js|sh)$/.test(error?.sourceFile || '') ? error.sourceFile : null, probeCallSites: [...String(error?.stack || '').matchAll(/probe-ssh-preauth-live\.js:(\d+):(\d+)/g)].map(m => m[1] + ':' + m[2]) }));
   if (phase === 'packaged-service-format') console.error(JSON.stringify(unitDiagnostic || { fixtureOnly: true, metadataUnavailable: true }));
