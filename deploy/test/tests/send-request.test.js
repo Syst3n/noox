@@ -141,4 +141,7 @@ test('SSH failure metadata contains only fixed categories, bounded counters and 
  assert.equal(transportFailure({reason:'remote-exit',exitCode:1,stdoutBytes:-1,stderrBytes:0}),undefined);
  assert.equal(transportFailure({reason:'remote-exit',exitCode:1,stdoutBytes:0,stderrBytes:999999}),undefined);
  assert.deepEqual(transportFailure({reason:'response',exitCode:null,stdoutBytes:10,stderrBytes:0,secret:TOKEN}),{reason:'response',exitCode:null,stdoutBytes:10,stderrBytes:0});
+ fs.writeFileSync(c.script,`process.stdin.resume();process.stdin.on('end',()=>{process.stderr.write(${JSON.stringify(TOKEN+'\nCI_METADATA_QUERY_FAILED\n')});process.exit(1)});`);
+ await assert.rejects(c.invoke({execute:c.transport}),e=>{assert.equal(e.remoteCode,undefined);assert.deepEqual(e.transportFailure.publicCodeHints,['CI_METADATA_QUERY_FAILED']);assert(!JSON.stringify(e).includes(TOKEN));return true});
+ assert.equal(transportFailure({reason:'process',exitCode:null,stdoutBytes:0,stderrBytes:0,publicCodeHints:[TOKEN]}).publicCodeHints,undefined);
 }));

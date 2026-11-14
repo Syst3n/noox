@@ -12,7 +12,9 @@ const TRANSPORT_REASONS=new Set(['ssh-authentication','ssh-host-key','ssh-connec
 const transportFailure=value=>value&&TRANSPORT_REASONS.has(value.reason)&&
  (value.exitCode===null||Number.isInteger(value.exitCode)&&value.exitCode>=1&&value.exitCode<=255)&&
  Number.isInteger(value.stdoutBytes)&&value.stdoutBytes>=0&&value.stdoutBytes<=16384&&Number.isInteger(value.stderrBytes)&&value.stderrBytes>=0&&value.stderrBytes<=16384?
- {reason:value.reason,exitCode:value.exitCode,stdoutBytes:value.stdoutBytes,stderrBytes:value.stderrBytes}:undefined;
+ {reason:value.reason,exitCode:value.exitCode,stdoutBytes:value.stdoutBytes,stderrBytes:value.stderrBytes,
+  ...(Array.isArray(value.publicCodeHints)&&value.publicCodeHints.length<=REMOTE_CODES.size&&value.publicCodeHints.every(v=>REMOTE_CODES.has(v))?
+   {publicCodeHints:[...new Set(value.publicCodeHints)]}:{})}:undefined;
 
 function credentialFile(file, privateMode, owner) {
   if (typeof file !== 'string' || !/^\/[A-Za-z0-9_./-]{1,1023}$/.test(file)) throw Error();
@@ -47,7 +49,8 @@ function transport(config, bytes, parse,
     const fail = (remoteCode,details) => {const error=Error('DEPLOY_RESULT_UNVERIFIED');if(REMOTE_CODES.has(remoteCode))error.remoteCode=remoteCode;
       const safe=transportFailure(details);if(safe)error.transportFailure=safe;reject(error)};
     const info=(reason,error,stdout='',stderr='')=>({reason,exitCode:Number.isInteger(error?.code)&&error.code>=1&&error.code<=255?error.code:null,
-      stdoutBytes:Math.min(Buffer.byteLength(typeof stdout==='string'?stdout:''),16384),stderrBytes:Math.min(Buffer.byteLength(typeof stderr==='string'?stderr:''),16384)});
+      stdoutBytes:Math.min(Buffer.byteLength(typeof stdout==='string'?stdout:''),16384),stderrBytes:Math.min(Buffer.byteLength(typeof stderr==='string'?stderr:''),16384),
+      publicCodeHints:typeof stderr==='string'?[...new Set(stderr.split('\n').map(s=>s.replace(/\r$/,'')).filter(s=>REMOTE_CODES.has(s)))]:[]});
     try {
       const child = execute('/usr/bin/ssh', args, {
         env: { PATH: '/usr/bin:/bin', LANG: 'C', LC_ALL: 'C' },
