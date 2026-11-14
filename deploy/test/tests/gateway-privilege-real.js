@@ -8,7 +8,7 @@ const {policy,authorizedKey}=require('../ssh-authorization'),{fingerprint}=requi
 const BASE='/opt/noox-test-deploy',HOME='/var/lib/nooxdeploy-ci',AUTH='/usr/local/libexec/noox-test-auth-check',SHELL='/usr/local/libexec/noox-test-auth-shell';
 const targets=['/usr/local/sbin/noox-test-deploy-v3','/usr/local/libexec/noox-test-ssh-command',AUTH,'/usr/local/libexec/noox-test-auth-check-diagnostic','/etc/sudoers.d/noox-test-deploy-ci'];
 const ENV={PATH:'/usr/sbin:/usr/bin:/sbin:/bin',HOME:'/root',LANG:'C',LC_ALL:'C'};
-const commit='a'.repeat(40);let root,daemon,logPolicy,owned=false,userCreated=false,phase='gates',nativeFailure;
+const commit='a'.repeat(40);let root,daemon,logPolicy,optMode,owned=false,userCreated=false,phase='gates',nativeFailure;
 function run(bin,args,input){return spawnSync(bin,args,{input,encoding:'utf8',timeout:20000,maxBuffer:1048576,env:ENV})}
 function must(bin,args,input){const r=run(bin,args,input);if(r.status!==0){const details=bin==='/usr/sbin/visudo'?run(bin,args.filter(a=>a!=='--quiet')):r;
  nativeFailure={binary:path.basename(bin),status:r.status,
@@ -22,6 +22,10 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
  assert.match(fs.readFileSync('/etc/os-release','utf8'),/VERSION_ID="24.04"/);assert(!fs.existsSync(BASE));assert(!fs.existsSync(HOME));
  for(const p of [...targets,SHELL])assert(!fs.existsSync(p));assert.equal(run('/usr/bin/id',['nooxdeploy-ci']).status,1);
  const globals=new Map(['/etc/ssh/sshd_config','/etc/sudoers'].map(p=>[p,fs.readFileSync(p)]));
+ // Hosted setup-node leaves /opt world-writable. This disposable fixture models
+ // the owner's confirmed root:root 0755 ancestor and restores its original mode.
+ assert.equal(fs.realpathSync('/opt'),'/opt');assert.equal(fs.statSync('/opt').uid,0);
+ optMode=fs.statSync('/opt').mode&0o777;fs.chmodSync('/opt',0o755);
  root=fs.mkdtempSync('/run/noox-gateway-privilege-');fs.chmodSync(root,0o755);
  fs.mkdirSync(BASE,{mode:0o755});fs.chmodSync(BASE,0o755);owned=true;
  for(const d of ['state','tools','control','ssh-client-bootstrap','tools/node-v22.23.5-linux-x64','tools/node-v22.23.5-linux-x64/bin']){
@@ -96,4 +100,5 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
   if(owned){for(const p of [...targets,SHELL,logPolicy].filter(Boolean))if(fs.existsSync(p))fs.unlinkSync(p);fs.rmSync(BASE,{recursive:true,force:true});if(fs.existsSync(HOME))fs.rmSync(HOME,{recursive:true,force:true})}
   if(userCreated){run('/usr/sbin/userdel',['nooxdeploy-ci']);run('/usr/sbin/groupdel',['nooxdeploy-ci'])}
   if(root)fs.rmSync(root,{recursive:true,force:true});
+  if(optMode!==undefined)fs.chmodSync('/opt',optMode);
  });
