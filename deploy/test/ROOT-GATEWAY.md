@@ -1,0 +1,67 @@
+# Instalação do gateway restrito — preparação
+
+O proprietário confirmou a primeira migração do TEST na VPS. Contêiner gerenciado
+ativo `0a94edd9a2a8af39f00bc5d580496913545887fc00c8487766d3451f2300a7be`, commit
+`4b304eee6e3e07cbff32d34d3347a69bea0f6e13`; legado e original preservados.
+O domínio HTTPS TEST respondeu 401 sem autenticação. PR #12 foi atualizado e
+marcado pronto para revisão. Isso ainda não comprova implantação automática.
+
+Esta revisão prepara a ativação de uma regra NOVA somente para nooxdeploy-ci
+500:500. Não reativa a regra antiga de nooxdeploy/UID 1000. O launcher é root
+0700, sem argumentos, Node 22 privado e ambiente limpo; sudo usa NOSETENV e
+NOLOG_INPUT. Chamada fora da identidade sudo 500:500 é recusada antes do frame.
+SSH aceita apenas o comando literal noox-test-deploy ou o diagnóstico anterior.
+Shell, argumentos, scp, tty e encaminhamentos continuam recusados.
+
+O instalador preserva a configuração e o shell atuais do SSH, mudando somente
+o helper forced-command já existente para uma ponte auditada. Não há reload
+de sshd, mudança de NSS, Docker group ou operação mutável de contêiner/dados.
+A cópia original do diagnóstico é conservada; sua resposta antiga descreve
+somente aquela operação de diagnóstico, não o estado global do novo gateway.
+A nova consulta de prontidão tem campo enabled explícito.
+
+Pacote v2: 17 módulos root 0600 em release privada 0700, com manifesto/hashes,
+separado do pacote histórico de preparação. Fonte recebida pelo frame nunca
+seleciona executável ou release root. A consulta canônica com nonce confirma
+UID root, chamador 500, commit instalado e estado de ativação sem montar runtime
+ou implantar imagem. Há lock separado de admissão para limitar stdin a 16 KiB
+e 10 segundos; o deploy continua sob o lock global da transação.
+
+O gateway só aceita deploy quando gateway-installation.json está ready e todos
+os arquivos de capacidade correspondem aos hashes/modes instalados. A ativação
+é reconferida dentro do lock global, evitando um pedido que entre depois de
+uma desativação. Instalação grava intent antes de publicar arquivos; a regra
+sudo é a última capacidade publicada. Consulta SSH local é verificada com
+enabled false antes de marcar ready e repetida com enabled true depois.
+Falha tenta desativar e restaurar o diagnóstico; SIGKILL exige --disable com
+fonte retida. Desativação marca disabling antes de revogar sudo e restaurar
+arquivos. Bytes desconhecidos são preservados e recusados. Não remove releases
+anteriores, dados, contêineres, snapshots ou políticas globais.
+
+O executor v2 registra intent antes de criar marker, faz nova verificação de
+inatividade depois do download e associa o marker ao ID da transação. Recuperar
+prepared com o processo original ainda ativo remove só o próprio bloqueio e
+preserva uma live que tenha começado nesse intervalo. Recuperar committed após
+marker já liberado não volta a bloquear/reiniciar o candidato. Candidato ativo
+sem seu marker é recusado. --recover administrativo root funciona sem token ou
+GitHub e não pode ser selecionado pelo sudo sem argumentos.
+
+O cliente de Docker usa config vazia própria para operações locais e config
+temporária 0700/0600 somente para pull do digest fixo GHCR. Credencial é o token
+temporário do CI com packages:read; não usa sessão administrativa do bootstrap.
+Token não entra em argv ou ambiente de contêiner. Uma queda pode deixar o config
+root privado até expiração do token; limpeza é somente da própria pasta.
+GitHub metadata continua usando token explícito, config vazia e dois GETs.
+
+Os testes desta revisão incluem falhas, SIGKILL, corrida de início de live,
+commit já liberado, pacote, registro privado, entrada root e limpeza de token.
+Uma fixture Ubuntu separada testa SSH/sudo reais, inclusive NOLOG_INPUT com
+log_input configurado para o usuário, restauração do diagnóstico e recusa de
+shell/Docker/argumentos. Nenhuma chave ou VPS Secret é usada nesses testes.
+Preflight da implantação atual é seam na fixture; execução real do instalador,
+consulta externa e deploy via CI ainda estão pendentes.
+
+A integração futura usa workflow on:push separado na branch test, que aguarda
+o workflow de build concluir com sucesso. Não altera MAIN nem aceita run ainda
+em andamento. A política de retenção permanece consultiva; exclusão de backups
+nunca é implicitamente ativada por instalar este gateway.

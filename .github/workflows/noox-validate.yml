@@ -8,6 +8,30 @@ on:
       - '.github/workflows/noox-validate.yml'
   workflow_dispatch:
 jobs:
+  gateway-privilege:
+    name: Verify exact root gateway privilege on disposable Ubuntu
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Install native policy tools on this disposable runner
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends openssh-server
+      - name: Test real SSH, sudo boundary and private stdin without any VPS Secret
+        run: |
+          noox_node=$(command -v node)
+          sudo --non-interactive -- /usr/bin/env -i \
+            PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LANG=C LC_ALL=C \
+            GITHUB_ACTIONS=true NOOX_DISPOSABLE_GATEWAY_TEST=1 \
+            "$noox_node" "$GITHUB_WORKSPACE/deploy/test/tests/gateway-privilege-real.js"
   ssh-authorization:
     name: Test diagnostic SSH authorization on disposable Ubuntu
     runs-on: ubuntu-24.04
