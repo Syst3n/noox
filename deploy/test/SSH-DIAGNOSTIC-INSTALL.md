@@ -1,6 +1,13 @@
 # Instalação reversível do diagnóstico SSH
 
-## Falha real reportada na VPS — investigar antes de repetir
+## Estado confirmado
+
+O proprietário confirmou a instalação V2 e a autenticação local do comando
+restrito, UID 500, sudo negado e deploy desativado. Registros históricos e dados
+da aplicação foram preservados. A verificação externa pelo CI é uma etapa
+separada, descrita ao final; consultar seu resultado no PR.
+
+## Histórico: falha da versão original
 
 O relatório real do proprietário confirmou journal disabled, conta preparada
 correspondente, expirada/bloqueada/nologin, grupo privado, sudo negado e home
@@ -327,5 +334,42 @@ recuperação sem auth e recusa/preservação de conteúdo desconhecido.
 
 O CI 43549049291 aprovou a fonte V2: 356 testes padrão, 24 cenários Docker,
 fixtures de conta e SSH Ubuntu, sessão restrita e recuperação após SIGKILL.
-O CI do bootstrap deve ser consultado separadamente. A instalação V2 na VPS ainda
-aguarda execução pelo proprietário; isso não comprova acesso externo do CI.
+O CI do bootstrap deve ser consultado separadamente. O proprietário depois
+confirmou V2_READY; esse resultado local não comprova acesso externo do CI.
+
+
+## Diagnóstico externo pelo CI
+
+O proprietário confirmou NOOX_TEST_SSH_DIAGNOSTIC_V2_READY na VPS, UID 500,
+fingerprint do cliente correspondente, diagnóstico local autenticado, sudo
+negado, deployment disabled, dados da aplicação inalterados e registros prévios
+preservados, sem falha de auditoria. Isso comprova o diagnóstico local; o acesso
+externo será registrado separadamente.
+
+noox-ssh-auth-check.yml executa somente em push da branch exata
+codex/noox-test-ssh-diagnostic-installer quando workflow/cliente/known_hosts mudam.
+Confere repositório/ID/evento/ref/workflow, usa actions fixadas por SHA e somente
+contents:read; checkout sem credencial persistida. O Secret já cadastrado é
+entregue apenas ao passo do cliente Node. Não há artifacts, cache da chave,
+inputs arbitrários ou job de deploy. Concurrency serializa este diagnóstico.
+
+check-ci-ssh-auth.js confere o pin independente do cliente/Variable, bytes e
+fingerprint do host, deriva a identidade pública da privada dentro do runner e
+faz exatamente uma chamada SSH a test.noox.livesysten.tech:22, nooxdeploy-ci,
+com noox-test-auth-check e nonce aleatório de 32 hex. Exige resposta canônica
+exata com nonce, UID 500 e deployment disabled. Nenhuma outra string de comando
+é enviada; não instala ou recarrega nada na VPS.
+
+A chave fica em pasta temporária 0700/arquivo 0600. O cliente remove o Secret do
+ambiente próprio antes dos subprocessos; filhos recebem ambiente limpo. Usa
+host key estrita, apenas identidades Ed25519 fixadas, sem agente, senha, proxy,
+TTY, forwarding ou socket compartilhado. Respostas/erros nativos são capturados
+e limitados, sem logging bruto. Finalmente remove somente sua pasta temporária.
+SIGKILL/queda depende da destruição do runner descartável para a limpeza final.
+O relatório contém apenas resultado, commit, endpoint e fingerprints públicos;
+falhas retornam categoria sanitizada, nunca chave, token ou stderr remoto.
+
+Nove testes com chaves descartáveis e ssh-keygen real cobrem sessão simulada,
+nonce/UID/deployment divergentes, saída extra/chaves duplicadas, erro sanitizado,
+identidade/host/contexto/temp recusados e limpeza. Não acessam a VPS ou o Secret
+real. O resultado do job externo real deve ser consultado separadamente.

@@ -1,10 +1,18 @@
 # Validação desta entrega
 
+- O proprietário confirmou V2_READY na VPS: diagnóstico local autenticado,
+  UID 500, pin esperado, sudo/deploy negados, dados/registro anterior preservados
+  e nenhuma falha de auditoria. O novo workflow faz uma única autenticação externa
+  ao comando fixo com nonce, usando o Secret somente no runner. Nove testes novos
+  usam chaves descartáveis, cliente SSH simulado e ssh-keygen real; conferem pins,
+  resposta exata, gates de contexto e limpeza, sem acesso à VPS. CI real pendente.
+
 - A fonte V2 passou no CI 43549049291: 356 testes padrão, 24 cenários Docker e
   fixtures Ubuntu de conta/SSH, incluindo instalação/reuso/desativação, sessão
   restrita real e SIGKILL/recuperação com históricos preservados. O bootstrap
   adiciona três testes de fonte/checksums, recuperação sem auth e não sobrescrita.
-  Instalação V2 na VPS e acesso externo do CI continuam pendentes.
+  A instalação V2 foi posteriormente confirmada pelo proprietário; o acesso
+  externo do CI tem conferência separada.
 
 - O proprietário confirmou a sonda corrigida na VPS: todas as etapas concluídas,
   nenhuma falha, baseline restaurado e conta inalterada. Esta revisão prepara a
