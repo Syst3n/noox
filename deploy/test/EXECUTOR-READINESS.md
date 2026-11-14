@@ -23,9 +23,9 @@ test.env no host, não importa runtime e não usa o perfil administrativo do gh.
 O inspect seleciona ID, imagem, usuário, limites, mounts, porta e duas labels
 públicas. Só executa a leitura de status dentro do TEST se nome, dados, porta,
 mounts e privilégio forem compatíveis. Fonte diferente, porta diferente, mount
-extra/socket ou privilégio impedem a consulta interna. A leitura interna roda
+extra/socket, privilégio ou namespaces de rede/PID do host impedem a consulta interna. A leitura interna roda
 como 1000:1000, faz GET autenticado de /api/status com credenciais construídas
-dentro do contêiner e retorna somente booleans/status. Lê apenas o campo desired
+dentro do contêiner, sem preloads Node ou proxy herdado nesse processo e retorna somente booleans/status. Lê apenas o campo desired
 do state.json e comm para detectar FFmpeg; não retorna mídia, playlists, stream
 keys, env, respostas/erros brutos ou argumentos de processos.
 

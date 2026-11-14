@@ -5,8 +5,9 @@ const { spawnSync } = require('node:child_process');
 const BASE = '/opt/noox-test-deploy', DATA_PARENT = '/opt/noox-v2-test', ACTIVE = 'noox-v2-preview';
 const ID = /^[a-f0-9]{64}$/, HISTORY = /^noox-v2-preview(?:-previous|-rollback|-backup|-archive-(?:[a-f0-9]{12}|[a-f0-9]{32})|-failed-[a-f0-9]{32})?$/;
 const ACTIVE_PATHS=['/usr/local/sbin/noox-test-deploy-v3','/usr/local/libexec/noox-test-ssh-command','/etc/sudoers.d/noox-test-deploy-ci'];
+const PROBE_ENV=['NODE_OPTIONS=','NODE_PATH=','NODE_USE_ENV_PROXY=0','NODE_DISABLE_COMPILE_CACHE=1','NODE_COMPILE_CACHE=','NODE_V8_COVERAGE=','NODE_DEBUG=','HTTP_PROXY=','HTTPS_PROXY=','ALL_PROXY=','http_proxy=','https_proxy=','all_proxy='];
 const SIGNING_PIN = '587cffc8c9bcd05a68789b825f2bcddfe8694c72ee4f97ca65423e191eef973c';
-const INSPECT = '{"id":{{json .Id}},"name":{{json .Name}},"imageId":{{json .Image}},"running":{{json .State.Running}},"user":{{json .Config.User}},"init":{{json (index .HostConfig "Init")}},"memory":{{json .HostConfig.Memory}},"pids":{{json .HostConfig.PidsLimit}},"privileged":{{json .HostConfig.Privileged}},"mounts":{{json .Mounts}},"ports":{{json (index .HostConfig "PortBindings")}},"managedBy":{{if index .Config "Labels"}}{{json (index (index .Config "Labels") "tech.livesysten.noox.managed-by")}}{{else}}null{{end}},"environment":{{if index .Config "Labels"}}{{json (index (index .Config "Labels") "tech.livesysten.noox.environment")}}{{else}}null{{end}}}';
+const INSPECT = '{"id":{{json .Id}},"name":{{json .Name}},"imageId":{{json .Image}},"running":{{json .State.Running}},"user":{{json .Config.User}},"init":{{json (index .HostConfig "Init")}},"memory":{{json .HostConfig.Memory}},"pids":{{json .HostConfig.PidsLimit}},"privileged":{{json .HostConfig.Privileged}},"networkMode":{{json .HostConfig.NetworkMode}},"pidMode":{{json (index .HostConfig "PidMode")}},"mounts":{{json .Mounts}},"ports":{{json (index .HostConfig "PortBindings")}},"managedBy":{{if index .Config "Labels"}}{{json (index (index .Config "Labels") "tech.livesysten.noox.managed-by")}}{{else}}null{{end}},"environment":{{if index .Config "Labels"}}{{json (index (index .Config "Labels") "tech.livesysten.noox.environment")}}{{else}}null{{end}}}';
 // No credential is interpolated into this argument or returned by the worker.
 const ACTIVITY = String.raw`(async()=>{
  const fs=require('node:fs');const bool=x=>typeof x==='boolean'?x:null;
@@ -56,10 +57,11 @@ function collectReadiness({base=BASE,dataParent=DATA_PARENT,active=ACTIVE,owner=
   const noExtraMounts=c.mounts.every(m=>m.Type==='bind'&&((m.Source===data&&m.Destination==='/app/data'&&m.RW===true)||
     (m.Source===control&&m.Destination==='/run/noox-deploy'&&m.RW===false)));
   const binding=c.ports?.['3000/tcp'],expectedPort=Object.keys(c.ports||{}).length===1&&Array.isArray(binding)&&binding.length===1&&binding[0].HostIp==='127.0.0.1'&&binding[0].HostPort==='3001';
-  const safeTarget=expectedData&&noExtraMounts&&expectedPort&&c.privileged===false;
+  const privateNamespaces=['default','bridge'].includes(c.networkMode)&&['',null,'private'].includes(c.pidMode);
+  const safeTarget=expectedData&&noExtraMounts&&expectedPort&&c.privileged===false&&privateNamespaces;
   const blockers=[];if(!safeTarget)blockers.push('UNEXPECTED_TEST_ISOLATION');
   let activity={httpStatus:null,running:null,desired:null,uploading:null,savedDesired:null,ffmpeg:null,guardVersion:null,draining:null,drainReady:null};
-  if(safeTarget&&c.running===true){const r=docker(['container','exec','--user','1000:1000',active,'node','-e',ACTIVITY]);
+  if(safeTarget&&c.running===true){const r=docker(['container','exec','--user','1000:1000',...PROBE_ENV.flatMap(value=>['--env',value]),active,'node','-e',ACTIVITY]);
     if(r.status===0)try{const a=JSON.parse(r.stdout);activity={httpStatus:[200,401,403,404,500,503].includes(a.httpStatus)?a.httpStatus:null,
       ...Object.fromEntries(['running','desired','uploading','savedDesired','ffmpeg','draining','drainReady'].map(k=>[k,typeof a[k]==='boolean'?a[k]:null])),guardVersion:a.guardVersion===1?1:null};}catch{}
   }
@@ -109,7 +111,7 @@ function collectReadiness({base=BASE,dataParent=DATA_PARENT,active=ACTIVE,owner=
   if(fs.readdirSync(empty).length)fail('EXECUTOR_CHECK_CONFIG_CHANGED');
   return {result:'NOOX_TEST_EXECUTOR_READINESS',scope:'test-only',current:{id:c.id,imageId:c.imageId,running:c.running===true,
     configuredUser:['node','1000','1000:1000'].includes(c.user)?c.user:'other',init:c.init===true,memoryBytes:Number.isSafeInteger(c.memory)?c.memory:null,
-    pidsLimit:Number.isSafeInteger(c.pids)?c.pids:null,expectedDataMount:expectedData,expectedControlMount:expectedControl,expectedLoopbackPort:expectedPort,noExtraMounts,managedByExecutor:managed},
+    pidsLimit:Number.isSafeInteger(c.pids)?c.pids:null,expectedDataMount:expectedData,expectedControlMount:expectedControl,expectedLoopbackPort:expectedPort,noExtraMounts,privateNamespaces,managedByExecutor:managed},
     activity,idleConfirmed,data:dataInfo,storage,history,unknownHistory,prerequisites,blockers,
     snapshotRestoreProven:false,automaticDeploymentReady:false,accountChanges:false,applicationDataChanges:false,containerMutations:false,productionQueries:false};
 }
@@ -126,4 +128,4 @@ if(require.main===module)try{
   if(Number(process.versions.node.split('.')[0])<22)fail('EXECUTOR_CHECK_NODE_22_REQUIRED');
   console.log(JSON.stringify(checkReadiness()));
 }catch(e){console.error(/^EXECUTOR_CHECK_[A-Z_]+$/.test(e?.message)?e.message:'EXECUTOR_CHECK_FAILED');process.exitCode=1;}
-module.exports={checkReadiness,INSPECT,ACTIVITY};
+module.exports={checkReadiness,INSPECT,ACTIVITY,PROBE_ENV};
