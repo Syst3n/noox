@@ -1,5 +1,12 @@
 # Validação desta entrega
 
+- O diagnóstico V2 e a autenticação externa foram confirmados. O novo check
+  standalone prepara o inventário da primeira migração do TEST, sem sudo/deploy
+  ou mutação de contêiner. Onze testes adicionais cobrem flags de atividade,
+  isolamento, orçamento de cópia, preservação e redaction; o ensaio Docker real
+  passa a exercer seu template/worker. CI desta revisão e estado atual da VPS
+  precisam ser conferidos. [EXECUTOR-READINESS.md](EXECUTOR-READINESS.md).
+
 - O proprietário confirmou V2_READY na VPS: diagnóstico local autenticado,
   UID 500, pin esperado, sudo/deploy negados, dados/registro anterior preservados
   e nenhuma falha de auditoria. O novo workflow faz uma única autenticação externa
