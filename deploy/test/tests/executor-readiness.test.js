@@ -17,7 +17,7 @@ function fixture(fn){const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpd
   fs.writeFileSync(path.join(base,'signing-public.pem'),publicKey,{mode:0o600});
   fs.writeFileSync(path.join(base,'signature-policy.json'),JSON.stringify({version:1,method:'ed25519',keyFingerprint:signingPin}),{mode:0o600});
   const model={calls:[],execs:0,duCalls:0,free:'10000000000',usage:'1000000000',activity:{httpStatus:200,running:false,desired:false,uploading:false,savedDesired:false,ffmpeg:false,guardVersion:null,draining:null,drainReady:null},
-   container:{id:'1'.repeat(64),imageId:'2'.repeat(64),name:'/noox-v2-preview',running:true,user:'node',init:null,memory:536870912,pids:128,privileged:false,
+   container:{id:'1'.repeat(64),imageId:'sha256:'+'2'.repeat(64),name:'/noox-v2-preview',running:true,user:'node',init:null,memory:536870912,pids:128,privileged:false,
     mounts:[{Type:'bind',Source:data,Destination:'/app/data',RW:true}],ports:{'3000/tcp':[{HostIp:'127.0.0.1',HostPort:'3001'}]},managedBy:null,environment:null}};
   const command=(binary,args)=>{model.calls.push([binary,...args]);
    if(binary==='/usr/bin/id')return {status:0,stdout:'500\n',stderr:''};
@@ -31,7 +31,7 @@ function fixture(fn){const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpd
    return {status:0,stdout:'1'.repeat(64)+' noox-v2-preview running\n'+'3'.repeat(64)+' noox-v2-preview-backup exited\n',stderr:''};
   };
   const before=fs.readFileSync(path.join(data,'state.json'));
-  const options={base,dataParent:parent,owner,appUid:owner,appGid:process.getgid(),signingPin,command,space:()=>({availableBytes:model.free,totalBytes:'20000000000'}),socketGid:()=>999};
+  const options={base,dataParent:parent,owner,appUid:owner,appGid:process.getgid(),signingPin,command,activePaths:[path.join(base,'fixture-launcher'),path.join(base,'fixture-command'),path.join(base,'fixture-sudoers')],space:()=>({availableBytes:model.free,totalBytes:'20000000000'}),socketGid:()=>999};
   fn({root,base,data,model,options});
   assert(fs.readFileSync(path.join(data,'state.json')).equals(before));assert.deepEqual(fs.readdirSync(path.join(base,'github-runtime-empty')),[]);assert.deepEqual(fs.readdirSync(path.join(base,'tools')),[]);
   assert(model.calls.every(c=>c[0]!=='/usr/bin/docker'||['inspect','exec','ls'].includes(c[5])));

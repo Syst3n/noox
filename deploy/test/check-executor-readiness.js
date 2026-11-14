@@ -4,8 +4,9 @@ const fs = require('node:fs'), path = require('node:path'), crypto = require('no
 const { spawnSync } = require('node:child_process');
 const BASE = '/opt/noox-test-deploy', DATA_PARENT = '/opt/noox-v2-test', ACTIVE = 'noox-v2-preview';
 const ID = /^[a-f0-9]{64}$/, HISTORY = /^noox-v2-preview(?:-previous|-rollback|-backup|-archive-(?:[a-f0-9]{12}|[a-f0-9]{32})|-failed-[a-f0-9]{32})?$/;
+const ACTIVE_PATHS=['/usr/local/sbin/noox-test-deploy-v3','/usr/local/libexec/noox-test-ssh-command','/etc/sudoers.d/noox-test-deploy-ci'];
 const SIGNING_PIN = '587cffc8c9bcd05a68789b825f2bcddfe8694c72ee4f97ca65423e191eef973c';
-const INSPECT = '{"id":{{json .Id}},"name":{{json .Name}},"imageId":{{json .Image}},"running":{{json .State.Running}},"user":{{json .Config.User}},"init":{{json .HostConfig.Init}},"memory":{{json .HostConfig.Memory}},"pids":{{json .HostConfig.PidsLimit}},"privileged":{{json .HostConfig.Privileged}},"mounts":{{json .Mounts}},"ports":{{json .HostConfig.PortBindings}},"managedBy":{{json (index .Config.Labels "tech.livesysten.noox.managed-by")}},"environment":{{json (index .Config.Labels "tech.livesysten.noox.environment")}}}';
+const INSPECT = '{"id":{{json .Id}},"name":{{json .Name}},"imageId":{{json .Image}},"running":{{json .State.Running}},"user":{{json .Config.User}},"init":{{json (index .HostConfig "Init")}},"memory":{{json .HostConfig.Memory}},"pids":{{json .HostConfig.PidsLimit}},"privileged":{{json .HostConfig.Privileged}},"mounts":{{json .Mounts}},"ports":{{json (index .HostConfig "PortBindings")}},"managedBy":{{if index .Config "Labels"}}{{json (index (index .Config "Labels") "tech.livesysten.noox.managed-by")}}{{else}}null{{end}},"environment":{{if index .Config "Labels"}}{{json (index (index .Config "Labels") "tech.livesysten.noox.environment")}}{{else}}null{{end}}}';
 // No credential is interpolated into this argument or returned by the worker.
 const ACTIVITY = String.raw`(async()=>{
  const fs=require('node:fs');const bool=x=>typeof x==='boolean'?x:null;
@@ -40,7 +41,7 @@ function native(binary,args) {
 }
 function disk(file) { const s=fs.statfsSync(file,{bigint:true});return {availableBytes:(s.bavail*s.bsize).toString(),totalBytes:(s.blocks*s.bsize).toString()}; }
 function collectReadiness({base=BASE,dataParent=DATA_PARENT,active=ACTIVE,owner=0,appUid=1000,appGid=1000,
-  signingPin=SIGNING_PIN,command=native,space=disk,clientConfig,socketGid=()=>fs.statSync('/var/run/docker.sock').gid}={}) {
+  signingPin=SIGNING_PIN,command=native,space=disk,clientConfig,activePaths=ACTIVE_PATHS,socketGid=()=>fs.statSync('/var/run/docker.sock').gid}={}) {
   if(process.getuid()!==owner)fail('EXECUTOR_CHECK_ROOT_REQUIRED');
   const data=path.join(dataParent,'data'),state=path.join(base,'state'),control=path.join(base,'control'),empty=clientConfig,runtimeEmpty=path.join(base,'github-runtime-empty');
   for(const d of [path.dirname(base),base,dataParent])directory(d,owner);
@@ -49,7 +50,7 @@ function collectReadiness({base=BASE,dataParent=DATA_PARENT,active=ACTIVE,owner=
   const invoke=(binary,args)=>command(binary,args), docker=args=>invoke('/usr/bin/docker',['--config',empty,'--host=unix:///var/run/docker.sock',...args]);
   const parse=r=>{if(r.status!==0)fail('EXECUTOR_CHECK_DOCKER_QUERY_FAILED');try{return JSON.parse(r.stdout)}catch{fail('EXECUTOR_CHECK_DOCKER_RESPONSE_REJECTED')}};
   const c=parse(docker(['container','inspect','--format',INSPECT,active]));
-  if(c.name!=='/'+active||!ID.test(c.id)||!ID.test(c.imageId)||!Array.isArray(c.mounts)||c.mounts.length>16)fail('EXECUTOR_CHECK_DOCKER_RESPONSE_REJECTED');
+  if(c.name!=='/'+active||!ID.test(c.id)||!/^sha256:[a-f0-9]{64}$/.test(c.imageId)||!Array.isArray(c.mounts)||c.mounts.length>16)fail('EXECUTOR_CHECK_DOCKER_RESPONSE_REJECTED');
   const expectedData=c.mounts.filter(m=>m.Type==='bind'&&m.Source===data&&m.Destination==='/app/data'&&m.RW===true).length===1;
   const expectedControl=c.mounts.filter(m=>m.Type==='bind'&&m.Source===control&&m.Destination==='/run/noox-deploy'&&m.RW===false).length===1;
   const noExtraMounts=c.mounts.every(m=>m.Type==='bind'&&((m.Source===data&&m.Destination==='/app/data'&&m.RW===true)||
@@ -99,8 +100,8 @@ function collectReadiness({base=BASE,dataParent=DATA_PARENT,active=ACTIVE,owner=
       crypto.createHash('sha256').update(pub.export({format:'der',type:'spki'})).digest('hex')===signingPin;}catch{}
   const env=fs.lstatSync(path.join(base,'test.env'));
   const environmentProtected=env.isFile()&&env.uid===owner&&env.nlink===1&&(env.mode&0o777)===0o600&&env.size<=16384&&fs.realpathSync(path.join(base,'test.env'))===path.join(base,'test.env');
-  const diagnosticReady=prep.version===1&&prep.phase==='ready'&&prep.uid===500&&prep.gid===500&&ssh.version===1&&ssh.phase==='ready'&&ssh.accountId===prep.id;
-  const activeExecutorAbsent=['/usr/local/sbin/noox-test-deploy-v3','/usr/local/libexec/noox-test-ssh-command','/etc/sudoers.d/noox-test-deploy-ci'].every(f=>!exists(f));
+  const diagnosticReady=prep.version===1&&prep.phase==='ready'&&prep.uid===500&&prep.gid===500&&/^[a-f0-9]{32}$/.test(prep.id)&&ssh.version===1&&ssh.phase==='ready'&&ssh.accountId===prep.id;
+  const activeExecutorAbsent=activePaths.every(f=>!exists(f));
   const pendingTransaction=exists(path.join(state,'transaction.json')),pendingMarker=exists(path.join(control,'draining'));
   let metadataClientConfigReady=false;try{directory(runtimeEmpty,owner,0o700);metadataClientConfigReady=fs.readdirSync(runtimeEmpty).length===0;}catch{}
   const prerequisites={metadataClientConfigReady,diagnosticReady,accountIsolated:isolated,sudoDenied,signingTrustMatches:signingTrust,environmentFileProtected:environmentProtected,activeExecutorAbsent,pendingTransaction,pendingMarker};
