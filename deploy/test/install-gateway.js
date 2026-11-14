@@ -42,7 +42,7 @@ function templates({base,commit,source=__dirname,paths={ROOT,FORCED,AUTH,OLD,SUD
 function policyHash({command=native,sudo=SUDO}={}){
  const entries=['/etc/sudoers',...fs.readdirSync('/etc/sudoers.d').sort().map(n=>'/etc/sudoers.d/'+n)].filter(p=>p!==sudo);
  const hashes=entries.map(p=>{const s=fs.lstatSync(p);if(!s.isFile()||s.uid!==0||(s.mode&0o022)||fs.realpathSync(p)!==p)deny('GATEWAY_INSTALL_SUDO_POLICY_REJECTED');return [p,s.mode,s.uid,s.gid,digest(fs.readFileSync(p))]});
- ok(command,'/usr/sbin/visudo',['--check','--quiet']);return digest(Buffer.from(JSON.stringify(hashes)));
+ ok(command,'/usr/sbin/visudo',['--check','--quiet','--file','/etc/sudoers']);return digest(Buffer.from(JSON.stringify(hashes)));
 }
 function defaultPreflight({base,source,owner,command}){
  const account=checkDeploymentAccount();if(account.uid!==500||account.gid!==500)deny('GATEWAY_INSTALL_ACCOUNT_REJECTED');
@@ -115,7 +115,7 @@ async function installGateway({mode='plan',commit,base=BASE,owner=0,source=__dir
   for(const e of entries){if(e.before){if(!file(e.path,owner,e.mode).equals(e.before))deny('GATEWAY_INSTALL_SSH_CHANGED')}else if(exists(e.path))deny('GATEWAY_INSTALL_UNKNOWN_FILE')}
   await preflight({base,source,owner,command});const beforePolicy=policy();
   const check=fs.mkdtempSync(base+'/tools/.gateway-policy-');fs.chmodSync(check,0o700);
-  try{const candidate=path.join(check,'sudoers');fs.writeFileSync(candidate,entries.find(e=>e.path===paths.SUDO).bytes,{mode:0o600});ok(command,'/usr/sbin/visudo',['--check','--quiet','--file',candidate])}
+  try{const candidate=path.join(check,'sudoers');fs.writeFileSync(candidate,entries.find(e=>e.path===paths.SUDO).bytes,{mode:0o440});fs.chmodSync(candidate,0o440);ok(command,'/usr/sbin/visudo',['--check','--quiet','--file',candidate])}
   finally{fs.rmSync(check,{recursive:true,force:true})}
   if(mode==='plan')return {result:'NOOX_TEST_GATEWAY_INSTALL_PLAN_READY',releaseCommit:commit,newSudoUser:'nooxdeploy-ci',uid:500,
    arguments:'none',stdinLogging:false,applicationDataChanges:false,containerChanges:false,configurationChanges:false};
@@ -133,7 +133,7 @@ async function installGateway({mode='plan',commit,base=BASE,owner=0,source=__dir
    for(const e of entries){phase=e.path;held();publish(e.path,e.bytes,e.mode,owner,e.before||null);await point(e.path)}
    if(policy()!==beforePolicy)deny('GATEWAY_INSTALL_GLOBAL_POLICY_CHANGED');
    save({...journal,phase:'files-installed'});await point('files-installed');
-   phase='sudo-validation';ok(command,'/usr/sbin/visudo',['--check','--quiet']);
+   phase='sudo-validation';ok(command,'/usr/sbin/visudo',['--check','--quiet','--file','/etc/sudoers']);
    for(const args of [[paths.ROOT,'--unexpected'],['/bin/sh'],['/usr/bin/docker']]){
     const r=command('/usr/bin/sudo',['--non-interactive','--list','--other-user','nooxdeploy-ci','--',...args]);if(r.status!==1)deny('GATEWAY_INSTALL_SUDO_TOO_BROAD');
    }

@@ -51,7 +51,7 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
  // Force input logging globally for this disposable user; command tag must override it.
  phase='fixture-logging-policy';
  logPolicy='/etc/sudoers.d/noox-disposable-gateway-'+crypto.randomBytes(6).toString('hex');
- write(logPolicy,`Defaults:nooxdeploy-ci log_input, log_output, iolog_dir="${root}/iolog"\n`,0o440);must('/usr/sbin/visudo',['--check','--quiet']);
+ write(logPolicy,`Defaults:nooxdeploy-ci log_input, log_output, iolog_dir="${root}/iolog"\n`,0o440);must('/usr/sbin/visudo',['--check','--quiet','--file','/etc/sudoers']);
  const probe=opts=>localProbe({...opts,port,hostPin,clientPin});
  const options={base:BASE,source,commit,node,probe,preflight:()=>{
   // Current deployed container/signing metadata is an explicit seam. Privilege chain is real.
