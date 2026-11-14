@@ -7,9 +7,11 @@ const {policy,authorizedKey}=require('../ssh-authorization'),{fingerprint}=requi
 const BASE='/opt/noox-test-deploy',HOME='/var/lib/nooxdeploy-ci',AUTH='/usr/local/libexec/noox-test-auth-check',SHELL='/usr/local/libexec/noox-test-auth-shell';
 const targets=['/usr/local/sbin/noox-test-deploy-v3','/usr/local/libexec/noox-test-ssh-command',AUTH,'/usr/local/libexec/noox-test-auth-check-diagnostic','/etc/sudoers.d/noox-test-deploy-ci'];
 const ENV={PATH:'/usr/sbin:/usr/bin:/sbin:/bin',HOME:'/root',LANG:'C',LC_ALL:'C'};
-const commit='a'.repeat(40);let root,daemon,logPolicy,owned=false,userCreated=false,phase='gates';
+const commit='a'.repeat(40);let root,daemon,logPolicy,owned=false,userCreated=false,phase='gates',nativeFailure;
 function run(bin,args,input){return spawnSync(bin,args,{input,encoding:'utf8',timeout:20000,maxBuffer:1048576,env:ENV})}
-function must(bin,args,input){const r=run(bin,args,input);assert.equal(r.status,0,'fixture system command failed');return r.stdout}
+function must(bin,args,input){const r=run(bin,args,input);if(r.status!==0)nativeFailure={binary:path.basename(bin),status:r.status,
+ missing:/not found|No such file/.test(r.stderr),alreadyExists:/already exists|not unique/.test(r.stderr),permission:/Permission denied/.test(r.stderr),
+ privilegeSeparation:/privilege separation/.test(r.stderr),policySyntax:/syntax error/.test(r.stderr)};assert.equal(r.status,0,'fixture system command failed');return r.stdout}
 function write(p,text,mode){fs.writeFileSync(p,text,{mode,flag:'wx'});fs.chmodSync(p,mode)}
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 (async()=>{
@@ -30,6 +32,7 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
  phase='account';must('/usr/sbin/groupadd',['--gid','500','nooxdeploy-ci']);
  must('/usr/sbin/useradd',['--uid','500','--gid','500','--home-dir',HOME,'--no-create-home','--shell',SHELL,'--password','!','nooxdeploy-ci']);userCreated=true;
  fs.mkdirSync(HOME,{mode:0o700});fs.chmodSync(HOME,0o700);
+ phase='fixture-keys';
  for(const name of ['host','client'])must('/usr/bin/ssh-keygen',['-q','-t','ed25519','-N','','-f',path.join(root,name)]);
  const host=fs.readFileSync(path.join(root,'host.pub'),'utf8'),client=fs.readFileSync(path.join(root,'client.pub'),'utf8');
  const hostPin=fingerprint(host.split(' ')[1]),clientPin=fingerprint(client.split(' ')[1]);
@@ -37,11 +40,14 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
  write(BASE+'/ssh-client-bootstrap/known_hosts','test.noox.livesysten.tech '+host.trim().split(/\s+/).slice(0,2).join(' ')+'\n',0o600);
  const server=net.createServer();server.listen(0,'127.0.0.1');await once(server,'listening');const port=server.address().port;await new Promise(r=>server.close(r));
  const keyfile=path.join(root,'authorized_keys');write(keyfile,authorizedKey(client,clientPin,AUTH),0o644);
+ phase='fixture-sshd-config';
  const config=path.join(root,'sshd_config');write(config,`Port ${port}\nListenAddress 127.0.0.1\nHostKey ${root}/host\nPidFile ${root}/pid\nUsePAM yes\nStrictModes yes\nAuthorizedKeysFile /nonexistent-fixture-key\nPasswordAuthentication no\nPermitUserEnvironment no\nLogLevel ERROR\n`+policy(AUTH,keyfile),0o600);
  if(!fs.existsSync('/run/sshd'))fs.mkdirSync('/run/sshd',{mode:0o755});must('/usr/sbin/sshd',['-t','-f',config]);
  daemon=spawn('/usr/sbin/sshd',['-D','-f',config,'-E',root+'/sshd.log'],{env:ENV,stdio:'ignore'});
+ phase='fixture-sshd-start';
  for(let n=0;n<30;n++){assert.equal(daemon.exitCode,null);const ready=await new Promise(resolve=>{const s=net.connect(port,'127.0.0.1');s.once('connect',()=>{s.destroy();resolve(true)});s.once('error',()=>resolve(false))});if(ready)break;await wait(100)}
  // Force input logging globally for this disposable user; command tag must override it.
+ phase='fixture-logging-policy';
  logPolicy='/etc/sudoers.d/noox-disposable-gateway-'+crypto.randomBytes(6).toString('hex');
  write(logPolicy,`Defaults:nooxdeploy-ci log_input, log_output, iolog_dir="${root}/iolog"\n`,0o440);must('/usr/sbin/visudo',['--check','--quiet']);
  const probe=opts=>localProbe({...opts,port,hostPin,clientPin});
@@ -68,7 +74,8 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
  for(const [p,b] of globals)assert(fs.readFileSync(p).equals(b));
  console.log('NOOX_DISPOSABLE_GATEWAY_PRIVILEGE_OK: real SSH UID500 -> exact sudo -> UID0 nonce, no argument/shell/Docker access, NOLOG_INPUT with log_input enabled, disable restores diagnostic; no VPS/data/container mutation');
 })().catch(e=>{console.error(JSON.stringify({result:'NOOX_DISPOSABLE_GATEWAY_PRIVILEGE_FAILED',phase,code:/^GATEWAY_INSTALL_[A-Z_]+$/.test(e.message)?e.message:'FIXTURE_ASSERTION_FAILED',
- ...(e.gatewayInstallReport?{installation:e.gatewayInstallReport}:{})}));process.exitCode=1})
+ ...(e.gatewayInstallReport?{installation:e.gatewayInstallReport}:{}),nativeFailure,errorType:e.name,errorCode:e.code,
+ sites:[...String(e.stack||'').matchAll(/gateway-privilege-real\.js:(\d+):(\d+)/g)].map(m=>m[1])}));process.exitCode=1})
  .finally(async()=>{
   if(daemon?.pid&&daemon.exitCode===null){const done=once(daemon,'exit');daemon.kill('SIGTERM');await done}
   if(owned){for(const p of [...targets,SHELL,logPolicy].filter(Boolean))if(fs.existsSync(p))fs.unlinkSync(p);fs.rmSync(BASE,{recursive:true,force:true});if(fs.existsSync(HOME))fs.rmSync(HOME,{recursive:true,force:true})}
