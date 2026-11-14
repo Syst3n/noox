@@ -85,7 +85,8 @@ async function installGateway({mode='plan',commit,base=BASE,owner=0,source=__dir
  directory(base,owner);directory(base+'/state',owner,0o700);directory(base+'/tools',owner,0o700);directory(source,owner,0o700);
  directory(path.dirname(node),owner,0o700);directory(path.dirname(path.dirname(node)),owner,0o700);
  const nodeStat=fs.lstatSync(node);if(!nodeStat.isFile()||nodeStat.uid!==owner||nodeStat.nlink!==1||(nodeStat.mode&0o777)!==0o700||fs.realpathSync(node)!==node)deny('GATEWAY_INSTALL_NODE_REJECTED');
- if(!/^v22\.\d+\.\d+\n$/.test(ok(command,node,['--version'])))deny('GATEWAY_INSTALL_NODE_REJECTED');
+ const nodeVersion=/^v([0-9]+)\.[0-9]+\.[0-9]+\n$/.exec(ok(command,node,['--version']));
+ if(!nodeVersion||Number(nodeVersion[1])<22)deny('GATEWAY_INSTALL_NODE_REJECTED');
  for(const p of Object.values(paths))ancestors(p,owner,anchor);
  const entries=templates({base,commit,source,paths,node}),record=base+'/state/gateway-installation.json';
  return exclusive(base+'/state',owner)(async held=>{

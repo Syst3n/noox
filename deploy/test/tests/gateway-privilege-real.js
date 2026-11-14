@@ -77,6 +77,7 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
  console.log('NOOX_DISPOSABLE_GATEWAY_PRIVILEGE_OK: real SSH UID500 -> exact sudo -> UID0 nonce, no argument/shell/Docker access, NOLOG_INPUT with log_input enabled, disable restores diagnostic; no VPS/data/container mutation');
 })().catch(e=>{console.error(JSON.stringify({result:'NOOX_DISPOSABLE_GATEWAY_PRIVILEGE_FAILED',phase,code:/^GATEWAY_INSTALL_[A-Z_]+$/.test(e.message)?e.message:'FIXTURE_ASSERTION_FAILED',
  ...(e.gatewayInstallReport?{installation:e.gatewayInstallReport}:{}),nativeFailure,errorType:e.name,errorCode:e.code,
+ nodeInfo:owned&&fs.existsSync(BASE+'/tools/node-v22.23.5-linux-x64/bin/node')?(()=>{const p=BASE+'/tools/node-v22.23.5-linux-x64/bin/node',s=fs.lstatSync(p);return {uid:s.uid,mode:(s.mode&0o777).toString(8),links:s.nlink,canonical:fs.realpathSync(p)===p,version:run(p,['--version']).stdout.trim(),controller:process.versions.node}})():undefined,
  sites:[...String(e.stack||'').matchAll(/gateway-privilege-real\.js:(\d+):(\d+)/g)].map(m=>m[1])}));process.exitCode=1})
  .finally(async()=>{
   if(daemon?.pid&&daemon.exitCode===null){const done=once(daemon,'exit');daemon.kill('SIGTERM');await done}

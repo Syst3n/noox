@@ -33,6 +33,8 @@ for(const point of ['prepared','files-installed','ready','ROOT','FORCED','AUTH',
  fs.writeFileSync(driver,`const {make}=require(${JSON.stringify(path.resolve(__dirname,'helpers/gateway-install-fixture'))});
 const c=make(${JSON.stringify(c.root)});c.run({mode:'apply',point:p=>{if(p===${JSON.stringify(selected)})process.kill(process.pid,'SIGKILL')}}).catch(()=>process.exit(9));`);
  const killed=spawnSync(process.execPath,[driver],{encoding:'utf8',timeout:15000});assert.equal(killed.signal,'SIGKILL');
- assert(['preparing','files-installed','ready'].includes(journal(c).phase));const r=await c.run({mode:'disable'});assert.equal(r.result,'NOOX_TEST_GATEWAY_DISABLED');
+ assert(['preparing','files-installed','ready'].includes(journal(c).phase));let r;
+ for(let n=0;n<20;n++){try{r=await c.run({mode:'disable'});break}catch(e){if(e.message!=='DEPLOY_BUSY'||n===19)throw e;await new Promise(resolve=>setTimeout(resolve,20))}}
+ assert.equal(r.result,'NOOX_TEST_GATEWAY_DISABLED');
  assert(fs.readFileSync(c.paths.AUTH).equals(c.original));assert(!fs.existsSync(c.paths.SUDO));
 }));
