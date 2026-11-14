@@ -15,7 +15,7 @@ function archive(c,extra=false){const p=path.join(c.root,'files.json');fs.writeF
  const r=spawnSync('/usr/bin/python3',['-I','-B','-c',code,p]);assert.equal(r.status,0);return r.stdout}
 function execute(c,bytes,{head=c.head,run=c.run,digest,failed=false}={}){return async(bin,args,opts)=>{
  if(bin==='/usr/bin/python3'){assert(!JSON.stringify(opts.env).includes(TOKEN));const r=spawnSync(bin,args,{env:opts.env});if(r.status!==0)throw Error('DISPOSABLE_PARSER_REJECTED');return r.stdout}
- assert.equal(bin,'/usr/bin/gh');assert.equal(opts.env.GH_TOKEN,TOKEN);assert(!args.join(' ').includes(TOKEN));assert.equal(fs.statSync(opts.env.GH_CONFIG_DIR).mode&0o777,0o700);
+ assert.equal(bin,'/usr/bin/gh');assert.equal(opts.env.GH_TOKEN,c.env.NOOX_TEST_METADATA_TOKEN);assert(!args.join(' ').includes(c.env.NOOX_TEST_METADATA_TOKEN));assert.equal(fs.statSync(opts.env.GH_CONFIG_DIR).mode&0o777,0o700);
  const endpoint=args.at(-1);if(endpoint.endsWith('/branches/test'))return Buffer.from(JSON.stringify(head));
  if(endpoint.includes('/actions/runs?'))return Buffer.from(JSON.stringify({workflow_runs:[{...run,...(failed?{conclusion:'failure'}:{})}]}));
  if(endpoint.endsWith('/artifacts?per_page=100'))return Buffer.from(JSON.stringify({artifacts:[{id:456,name:`noox-test-image-${c.f.req.sha}-2`,expired:false,size_in_bytes:bytes.length,
@@ -46,4 +46,9 @@ test('signature, branch, run attempt and canonical image binding are checked ind
 }));
 test('wrong workflow/ref context refuses before credentials or process execution',()=>scenario(async c=>{
  for(const change of [{GITHUB_REF:'refs/heads/main'},{GITHUB_EVENT_NAME:'pull_request'},{GITHUB_REPOSITORY_ID:'1'}])await assert.rejects(waitForBuild({environment:{...c.env,...change},execute:()=>{throw Error('MUST_NOT_RUN')}}),/CONTEXT_REJECTED/);
+}));
+test('completed-build verifier accepts a 377-character opaque CI token without persisting it',()=>scenario(async c=>{
+ c.env.NOOX_TEST_METADATA_TOKEN='ghs_'+('A.b-c_'.repeat(62))+'Z';assert.equal(c.env.NOOX_TEST_METADATA_TOKEN.length,377);
+ const r=await waitForBuild({environment:c.env,execute:execute(c,archive(c)),signingPin:c.f.fingerprint});assert.equal(r.deploy,true);
+ assert(!fs.readFileSync(c.root+'/noox-approved-build-321/record.json','utf8').includes(c.env.NOOX_TEST_METADATA_TOKEN));
 }));

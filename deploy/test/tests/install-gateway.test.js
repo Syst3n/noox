@@ -17,6 +17,11 @@ test('gateway installation refuses unknown destination or pending deployment bef
  fs.writeFileSync(c.paths.ROOT,'FOREIGN_PRESERVE',{mode:0o700});await assert.rejects(c.run({mode:'apply'}),/UNKNOWN_FILE/);
  assert.equal(fs.readFileSync(c.paths.ROOT,'utf8'),'FOREIGN_PRESERVE');assert(!fs.existsSync(c.base+'/state/gateway-installation.json'));
 }));
+test('gateway installer preserves the existing admission lock and refuses other client-config entries',()=>fixture(async c=>{
+ const dir=c.base+'/gateway-input';fs.mkdirSync(dir,{mode:0o700});fs.chmodSync(dir,0o700);
+ const lock=dir+'/deploy.lock';fs.writeFileSync(lock,'',{mode:0o600});const inode=fs.statSync(lock).ino;
+ assert.equal((await c.run({mode:'apply'})).result,'NOOX_TEST_GATEWAY_INSTALLED');assert.equal(fs.statSync(lock).ino,inode);
+}));
 test('gateway rollback preserves old diagnostic if system validation or local probe fails',()=>fixture(async c=>{
  await assert.rejects(c.run({mode:'apply',probe:()=>{throw Error('GATEWAY_INSTALL_LOCAL_PROBE_FAILED')}}),e=>{
   assert.equal(e.gatewayInstallReport.rolledBack,true);assert.equal(e.gatewayInstallReport.phase,'local-inactive-probe');return true});

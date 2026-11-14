@@ -21,8 +21,9 @@ async function scenario(fn) {
 }
 
 test('metadata token must be explicit, bounded and free of control characters', () => {
-  for (const token of [undefined, null, '', 'short', 'x'.repeat(256), TOKEN + '\n', TOKEN + ' ', TOKEN + ';'])
+  for (const token of [undefined, null, '', 'short', 'x'.repeat(2049), TOKEN + '\n', TOKEN + ' ', TOKEN + ';'])
     assert.throws(() => metadataCommand(token, receipt), /CI_METADATA_TOKEN_REQUIRED/);
+  for (const token of [TOKEN, 'ghs_'+('a.b-c_'.repeat(63)), 'x'.repeat(2048)]) assert.doesNotThrow(()=>metadataCommand(token, receipt));
   for (const runId of [undefined, '0', '0123', '123/../../secrets', '1'.repeat(21)])
     assert.throws(() => metadataCommand(TOKEN, { runId }), /INVALID_CI_RECEIPT/);
 });

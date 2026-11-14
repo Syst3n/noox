@@ -2,6 +2,7 @@
 // Runs in the separate TEST deployment workflow. Never reads an SSH Secret.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),{execFile}=require('node:child_process');
 const {request}=require('./executor'),{validateRun}=require('./provenance'),{verifyImageSignature}=require('./signed-image');
+const {validateMetadataToken}=require('./github-metadata');
 const REPO='Syst3n/noox',BUILD='.github/workflows/noox-test.yml',SIGNING='587cffc8c9bcd05a68789b825f2bcddfe8694c72ee4f97ca65423e191eef973c';
 const fail=code=>{throw Error(code)};
 function context(e){if(e.GITHUB_ACTIONS!=='true'||e.GITHUB_REPOSITORY!==REPO||e.GITHUB_REPOSITORY_ID!=='1452151080'||e.GITHUB_EVENT_NAME!=='push'||
@@ -27,7 +28,7 @@ function validateRecord(files,sha,run,head,signingPin=SIGNING){
 }
 async function waitForBuild({environment=process.env,execute=command,pause=ms=>new Promise(r=>setTimeout(r,ms)),attempts=120,signingPin=SIGNING}={}){
  context(environment);const root=temp(environment),sha=environment.GITHUB_SHA,token=environment.NOOX_TEST_METADATA_TOKEN;
- if(typeof token!=='string'||!/^[A-Za-z0-9_]{20,255}$/.test(token))fail('CI_BUILD_TOKEN_REJECTED');
+ try{validateMetadataToken(token)}catch{fail('CI_BUILD_TOKEN_REJECTED')}
  const work=fs.mkdtempSync(path.join(root,'noox-build-record-'));fs.chmodSync(work,0o700);
  const gh=path.join(work,'gh');fs.mkdirSync(gh,{mode:0o700});
  const env={PATH:'/usr/bin:/bin',HOME:gh,GH_CONFIG_DIR:gh,GH_HOST:'github.com',GH_TOKEN:token,GH_PROMPT_DISABLED:'1',GH_NO_UPDATE_NOTIFIER:'1',GH_NO_EXTENSION_UPDATE_NOTIFIER:'1'};

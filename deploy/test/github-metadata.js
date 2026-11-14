@@ -9,7 +9,7 @@ const GH_BINARY = path.join(BASE, GH_RELATIVE);
 const CONFIG_NAME = 'github-runtime-empty';
 
 function validateMetadataToken(token) {
-  if (typeof token !== 'string' || !/^[A-Za-z0-9_]{20,255}$/.test(token))
+  if (typeof token !== 'string' || !/^[A-Za-z0-9_.-]{20,2048}$/.test(token))
     throw Error('CI_METADATA_TOKEN_REQUIRED');
 }
 
