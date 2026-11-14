@@ -12,10 +12,8 @@ function credentialFile(file, privateMode, owner) {
       (s.mode & (privateMode ? 0o077 : 0o022)) || s.size <= 0 || s.size > 65536) throw Error();
 }
 
-async function sendRequest(config, req, receipt, signature, metadataToken,
+function transport(config, bytes, parse,
   { execute = execFile, timeoutMs = 600000, owner = process.getuid() } = {}) {
-  // Build before spawning; invalid frames cannot open an SSH connection.
-  const bytes = encodeFrame(req, receipt, signature, metadataToken);
   let args;
   try {
     if (!config || typeof config.host !== 'string' ||
@@ -45,9 +43,7 @@ async function sendRequest(config, req, receipt, signature, metadataToken,
       }, (error, stdout) => {
         if (error) return fail();
         try {
-          const result = validateResult(JSON.parse(stdout), req);
-          if (JSON.stringify(result) + '\n' !== stdout) throw Error();
-          resolve(result);
+          resolve(parse(stdout));
         } catch { fail(); }
       });
       child.stdin.on('error', () => { child.kill(); fail(); });
@@ -56,8 +52,28 @@ async function sendRequest(config, req, receipt, signature, metadataToken,
   });
 }
 
+
+async function sendRequest(config, req, receipt, signature, metadataToken, options) {
+  const bytes = encodeFrame(req, receipt, signature, metadataToken);
+  return transport(config, bytes, stdout => {
+    const result = validateResult(JSON.parse(stdout), req);
+    if (JSON.stringify(result) + '\n' !== stdout) throw Error();
+    return result;
+  }, options);
+}
+async function sendGatewayCheck(config, nonce, runtimeCommit, options) {
+  if (!/^[a-f0-9]{40}$/.test(runtimeCommit)) throw Error('SSH_CONFIGURATION_REJECTED');
+  const bytes = require('./root-gateway').checkBytes(nonce);
+  const expected = { result: 'NOOX_TEST_ROOT_GATEWAY_READY', nonce, uid: 0, callerUid: 500,
+    runtimeCommit, enabled: true, scope: 'test-only' };
+  return transport(config, bytes, stdout => {
+    if (stdout !== JSON.stringify(expected) + '\n') throw Error();
+    return expected;
+  }, options);
+}
+
 if (require.main === module) {
   process.stderr.write('NOOX_TEST_V2_EM_PREPARACAO: SSH sender not activated\n');
   process.exitCode = 1;
 }
-module.exports = { sendRequest };
+module.exports = { sendRequest, sendGatewayCheck };

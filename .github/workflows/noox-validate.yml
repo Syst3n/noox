@@ -103,6 +103,7 @@ jobs:
           docker pull node:22-bookworm-slim
           node deploy/test/tests/docker-isolated.js
           node deploy/test/tests/transaction-docker.js
+          NOOX_TRANSACTION_CORE=v2 node deploy/test/tests/transaction-docker.js
           node deploy/test/tests/initial-migration-docker.js
       - name: Validar sintaxe do servidor
         run: node --check noox-docker/server.js

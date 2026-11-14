@@ -65,3 +65,38 @@ A integração futura usa workflow on:push separado na branch test, que aguarda
 o workflow de build concluir com sucesso. Não altera MAIN nem aceita run ainda
 em andamento. A política de retenção permanece consultiva; exclusão de backups
 nunca é implicitamente ativada por instalar este gateway.
+
+## Cliente e workflow preparados
+
+`noox-deploy-test.yml` usa on:push/test com os mesmos filtros do build, token
+temporário contents/actions/packages read e concorrência sem cancelamento de
+deploy em curso. `ci-build-record.js` aguarda até 10 minutos pelo run de build
+do mesmo SHA em completed/success, ignora SHA superado e recusa run ambíguo.
+Confere digest/tamanho do ZIP, inventário exato dos três arquivos públicos,
+limites e assinatura contra o pin independente antes da etapa que recebe a
+chave SSH. Não extrai caminhos do ZIP no filesystem.
+
+`deploy-from-ci.js` valida contexto exato de workflow/ref/repositório, pin de
+host e identidade privada do cliente, consulta prontidão com nonce/commit do
+runtime e envia um único frame. Token não fica em argv/env do SSH ou artifact;
+chave temporária é removida no finally. Resposta não comprovada nunca gera retry
+automático. Reexecução da mesma imagem saudável é idempotente no servidor e
+preserva uma live em andamento. Uma imagem diferente ainda exige inatividade.
+
+O pin do runtime no cliente está inicialmente zerado e recusa conexão. Só será
+fixado após CI do instalador e bootstrap na VPS; workflow e branch test ainda
+não foram integrados. Uma consulta externa separada verificará UID0/UID500 sem
+deploy antes dessa integração. Os entry points históricos continuam fechados.
+
+A nova aplicação mantém interface de guard v1 e passa a esperar todas as
+mutações em curso terminarem antes de drainReady. Intenção de transmissão já
+existente aguarda o marker e volta a iniciar após liberação; teste HTTP com
+ferramentas de mídia falsas comprova a retomada sem tráfego Twitch.
+
+## Validação nativa do sudo
+
+A fixture de Ubuntu comprovou SSH UID500 -> sudo exato -> nonce UID0 e
+NOLOG_INPUT mesmo com log_input habilitado. O binário e a fonte copiados do
+runner são explicitamente selados como root-owned, como na VPS. Sintaxe sudoers
+é validada com arquivo explícito e propriedade/escrita são verificadas à parte;
+isso preserva modos seguros já existentes sem normalizar políticas globais.

@@ -12,7 +12,7 @@ async function recover(io){
  const active=await io.find(ACTIVE);
  if(tx.phase==='committed'){
   if(!active||active.id!==tx.candidate)fail('COMMIT_IDENTITY_MISMATCH');owned(active);
-  if(active.id===old.id||active.image!==req.image||active.labels['tech.livesysten.noox.transaction']!==tx.id)fail('COMMIT_IDENTITY_MISMATCH');
+  if(active.id===old.id||active.image!==req.image||active.labels['tech.livesysten.noox.transaction']!==tx.id||active.running!==true||old.running!==false)fail('COMMIT_IDENTITY_MISMATCH');
   if(await io.isDraining(tx.id)){healthy(await io.health(active.id));await io.drain(false,tx.id)}
   // If drain was already released, a user can be live. Do not restart, stop or re-create it.
   await io.clear();return;
@@ -40,7 +40,13 @@ async function recover(io){
 async function deploy(io,sha,digest){const req=request(sha,digest);
  return io.lock(async()=>{
   await io.verifyProvenance(req);await recover(io);
-  const old=owned(await io.find(ACTIVE));idle(await io.status(old.id));
+  const old=owned(await io.find(ACTIVE));
+  if(old.image===req.image){const s=await io.status(old.id);
+   if(s.unauthenticated!==401||s.authenticated!==200||s.oom!==false||s.runningContainer!==true||s.deployGuardVersion!==1||s.persistence!==true||
+    !['loop','finish'].includes(s.playbackMode)||s.draining!==false)fail('HEALTH_CHECK_FAILED');
+   return {commit:sha,digest,container:old.id,result:'success'};
+  }
+  idle(await io.status(old.id));
   await io.pull(req.image);await io.verifyImage(req);idle(await io.status(old.id));
   const tx={...req,id:io.randomId(),previous:old.id,phase:'prepared'};
   await io.save(tx); // Persist ownership BEFORE creating the marker.

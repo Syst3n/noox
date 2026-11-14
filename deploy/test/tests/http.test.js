@@ -47,3 +47,24 @@ test('real HTTP auth, drain, restart and playback persistence in temporary data 
     fs.unlinkSync(marker);assert.equal((await call('start',{method:'POST'})).status,400); // no media/key; never contacts Twitch
   } finally {await stop();fs.rmSync(root,{recursive:true,force:true})}
 });
+test('an existing desired stream waits for drain release and resumes via local fake media tools without Twitch traffic',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'noox-resume-')),bin=path.join(root,'bin'),data=path.join(root,'data'),marker=path.join(root,'draining'),started=path.join(root,'started');
+ fs.mkdirSync(bin);fs.mkdirSync(data);fs.mkdirSync(path.join(root,'public'));
+ for(const name of ['server.js','deploy-guard.js'])fs.copyFileSync(path.join(source,name),path.join(root,name));
+ fs.writeFileSync(path.join(data,'state.json'),JSON.stringify({desired:true,playbackMode:'loop'}));fs.writeFileSync(path.join(data,'secrets.json'),JSON.stringify({streamKey:'live_DisposableFixtureOnly123456789'}));
+ fs.writeFileSync(path.join(data,'video.mp4'),'DISPOSABLE_MEDIA');fs.writeFileSync(marker,'');
+ const meta={streams:[{codec_type:'video',codec_name:'h264',width:1280,height:720,avg_frame_rate:'30/1'},{codec_type:'audio',codec_name:'aac'}]};
+ fs.writeFileSync(path.join(bin,'ffprobe'),'#!'+process.execPath+'\nconsole.log('+JSON.stringify(JSON.stringify(meta))+');\n');fs.chmodSync(path.join(bin,'ffprobe'),0o700);
+ fs.writeFileSync(path.join(bin,'ffmpeg'),'#!'+process.execPath+'\nprocess.title="ffmpeg";require("fs").writeFileSync('+JSON.stringify(started)+',"LOCAL_FAKE_ONLY");setInterval(()=>{},1000);\n');fs.chmodSync(path.join(bin,'ffmpeg'),0o700);
+ const holder=net.createServer();holder.listen(0,'127.0.0.1');await once(holder,'listening');const port=holder.address().port;await new Promise(r=>holder.close(r));
+ const auth='Basic '+Buffer.from('test:isolated-test-password').toString('base64');
+ const child=spawn(process.execPath,[path.join(root,'server.js')],{env:{PATH:bin+':/usr/bin:/bin',NODE_PATH:path.join(source,'node_modules'),NOOX_USER:'test',NOOX_PASSWORD:'isolated-test-password',
+  NOOX_DEPLOY_MARKER:marker,NOOX_BIND:'127.0.0.1',PORT:String(port)},stdio:'ignore'});
+ try{
+  let status;for(let n=0;n<50;n++)try{const r=await fetch(`http://127.0.0.1:${port}/api/status`,{headers:{Authorization:auth}});status=await r.json();break}catch{await new Promise(r=>setTimeout(r,50))}
+  assert.equal(status.desired,true);assert.equal(status.running,false);assert.equal(status.draining,true);
+  await new Promise(r=>setTimeout(r,600));assert(!fs.existsSync(started));fs.unlinkSync(marker);
+  for(let n=0;n<50&&!fs.existsSync(started);n++)await new Promise(r=>setTimeout(r,100));assert.equal(fs.readFileSync(started,'utf8'),'LOCAL_FAKE_ONLY');
+  const s=await(await fetch(`http://127.0.0.1:${port}/api/status`,{headers:{Authorization:auth}})).json();assert.equal(s.running,true);assert.equal(s.desired,true);assert.equal(s.draining,false);
+ }finally{if(child.exitCode===null){const done=once(child,'exit');child.kill('SIGTERM');await done}fs.rmSync(root,{recursive:true,force:true})}
+});

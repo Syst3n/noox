@@ -40,3 +40,13 @@ test('v2 invalid provenance cannot reconcile or release pending state',async()=>
  const io=fake();io.failure='provenance';io.journal={sha,digest,id:'e'.repeat(32),previous:id(1),phase:'prepared'};io.marker=true;
  await assert.rejects(deploy(io,sha,digest));assert.deepEqual(io.calls,['provenance']);assert(io.journal);assert.equal(io.marker,true);
 });
+test('same image retry returns the healthy current container without blocking or restarting a live',async()=>{
+ const io=fake();await deploy(io,sha,digest);const before=io.calls.length;
+ io.status=async()=>({unauthenticated:401,authenticated:200,oom:false,runningContainer:true,deployGuardVersion:1,persistence:true,
+  playbackMode:'loop',draining:false,running:true,desired:true,ffmpeg:true,uploading:false});
+ const result=await deploy(io,sha,digest);assert.equal(result.container,id(10));assert.deepEqual(io.calls.slice(before),['provenance']);
+});
+test('same image with unknown or unhealthy service is refused without lifecycle operations',async()=>{
+ const io=fake();await deploy(io,sha,digest);const before=io.calls.length;io.status=async()=>({authenticated:500});
+ await assert.rejects(deploy(io,sha,digest),/HEALTH_CHECK_FAILED/);assert.deepEqual(io.calls.slice(before),['provenance']);
+});

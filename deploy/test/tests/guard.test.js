@@ -25,6 +25,13 @@ test('unconfigured MAIN guard never reports deployment readiness',()=>{
   const guard=createGuard('');assert.equal(guard.blocked(),false);assert.equal(guard.begin(),true);
   guard.end();assert.equal(guard.ready({desired:false,child:null,uploading:false}),false);
 });
+test('in-flight mutation prevents drain acknowledgement until response finishes exactly once',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'noox-guard-mutation-'));
+ try{const marker=path.join(root,'draining'),guard=createGuard(marker),finish=guard.mutation();assert.equal(typeof finish,'function');
+  fs.writeFileSync(marker,'');assert.equal(guard.ready({desired:false,child:null,uploading:false}),false);assert.equal(guard.mutation(),null);
+  finish();finish();assert.equal(guard.ready({desired:false,child:null,uploading:false}),true);
+ }finally{fs.rmSync(root,{recursive:true,force:true})}
+});
 test('I/O error fails closed',()=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'noox-guard-'));
   try {const file=path.join(dir,'file');fs.writeFileSync(file,'');

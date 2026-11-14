@@ -81,9 +81,13 @@ function adapter(cfg) {
    const image=JSON.parse(cli(['image','inspect',cfg.newImage]))[0];
    assert.equal(image.Id,cfg.newImage);assert.equal(image.Config.Labels['org.opencontainers.image.revision'],req.sha);
   },
-  drain:enabled=>{
+  isDraining:id=>{const marker=path.join(cfg.dir,'control/draining');if(!fs.existsSync(marker))return false;
+   if(cfg.executorVersion===2&&fs.readFileSync(marker,'utf8')!==JSON.stringify({version:1,purpose:'noox-test-drain-v2',transaction:id||'0'.repeat(32)}))throw Error('FOREIGN_DRAIN_MARKER');return true},
+  drain:(enabled,id)=>{
    const marker=path.join(cfg.dir,'control/draining');
-   if(enabled){const fd=fs.openSync(marker,'w',0o644);try{fs.fsyncSync(fd)}finally{fs.closeSync(fd)}}else fs.rmSync(marker,{force:true});
+   const text=cfg.executorVersion===2?JSON.stringify({version:1,purpose:'noox-test-drain-v2',transaction:id||'0'.repeat(32)}):'';
+   if(cfg.executorVersion===2&&fs.existsSync(marker)&&fs.readFileSync(marker,'utf8')!==text)throw Error('FOREIGN_DRAIN_MARKER');
+   if(enabled){const fd=fs.openSync(marker,'w',0o644);try{fs.writeFileSync(fd,text);fs.fchmodSync(fd,0o644);fs.fsyncSync(fd)}finally{fs.closeSync(fd)}}else fs.rmSync(marker,{force:true});
    const fd=fs.openSync(path.join(cfg.dir,'control'),'r');try{fs.fsyncSync(fd)}finally{fs.closeSync(fd)}
   }
  };

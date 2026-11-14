@@ -9,6 +9,7 @@ const {signImage,publicIdentity}=require('../signed-image');
 const source=path.resolve(__dirname,'../../../noox-docker');
 const root=fs.mkdtempSync(path.join(os.tmpdir(),'noox-transactions-'));
 const suite=crypto.randomBytes(8).toString('hex'),tags=[];
+const version=process.env.NOOX_TRANSACTION_CORE==='v2'?2:1;
 if(Number(fs.statfsSync(root).bavail)*Number(fs.statfsSync(root).bsize)<3*1024**3)throw Error('SANDBOX_NEEDS_3_GIB_FREE');
 async function test(name,fn) {
  if(process.env.NOOX_TRANSACTION_CASE&&!name.includes(process.env.NOOX_TRANSACTION_CASE))return;
@@ -69,7 +70,7 @@ async function restored(cfg,io,expected=cfg.previous) {
   for(const file of ['server.js','deploy-guard.js','public','node_modules'])fs.cpSync(path.join(source,file),path.join(context,'app',file),{recursive:true});
   fs.mkdirSync(path.join(context,'app/data'));
   fs.writeFileSync(path.join(context,'Dockerfile'),`FROM node:22-bookworm-slim\nWORKDIR /app\nCOPY --chown=1000:1000 app /app\nUSER 1000:1000\nENV NOOX_BIND=127.0.0.1 PORT=3000\nCMD ["node","server.js"]\n`);
-  const images={};
+  const images={executorVersion:version};
   for(const [key,sha] of [['oldImage','a'.repeat(40)],['newImage','b'.repeat(40)]]) {
    const tag='noox-codex-tx-'+suite+':'+key;tags.push(tag);
    cli(['image','build','--network','none','--pull=false','--label',`${label}=${suite}`,
@@ -95,7 +96,7 @@ async function restored(cfg,io,expected=cfg.previous) {
    }
    assert.equal(r.code,'IMAGE_SIGNATURE_REJECTED');
    assert(fs.readFileSync(path.join(cfg.dir,'state/transaction.json')).equals(before));
-   assert(fs.existsSync(path.join(cfg.dir,'control/draining')));
+   assert.equal(fs.existsSync(path.join(cfg.dir,'control/draining')),version!==2);
    assert.equal((await io.find('noox-v2-preview')).id,cfg.previous);
    assert.equal((await io.inspect(cfg.previous)).running,true);
    const recovered=await worker(cfg,{action:'recover'});assert.equal(recovered.ok,true,recovered.code);
@@ -120,23 +121,28 @@ async function restored(cfg,io,expected=cfg.previous) {
    assert(io.load());assert(fs.existsSync(path.join(cfg.dir,'control/draining')));
    const recovered=await worker(cfg,{action:'recover'});assert.equal(recovered.ok,true,recovered.code);await restored(cfg,io);
   }));
-  for(const pause of ['save:prepared','stop','rename','save:replaced','create','save:created','start','save:committed'])
+  for(const pause of ['save:prepared','stop','rename','save:replaced','create','save:created','start','save:committed',...(version===2?['drain:true','drain:false']:[])])
    await test('real Docker: SIGKILL after '+pause+' is reconciled by fresh process',()=>sandbox(images,async(cfg,io)=>{
     const child=await worker(cfg,{pause},true);
     try {
     const concurrent=await worker(cfg);assert.equal(concurrent.code,'DEPLOY_BUSY');
-    if(pause==='save:prepared') {
+    if((pause==='save:prepared'&&version===1)||pause==='drain:true') {
      const code=cli(['container','exec',cfg.previous,'node','-e',"(async()=>{const auth='Basic '+Buffer.from(process.env.NOOX_USER+':'+process.env.NOOX_PASSWORD).toString('base64');const r=await fetch('http://127.0.0.1:3000/api/start',{method:'POST',headers:{Authorization:auth}});console.log(r.status)})().catch(()=>process.exit(1))"]);
      assert.equal(code.trim(),'503'); // a real start request cannot cross the deploy marker
+    }
+    if(pause==='drain:false'){
+     const candidate=io.load().candidate;cli(['container','exec','--detach',candidate,'node','-e',"process.title='ffmpeg';setInterval(()=>{},1000)"]);
+     for(let n=0;n<20;n++){if((await io.status(candidate)).ffmpeg)break;await new Promise(r=>setTimeout(r,50))}
     }
     } finally {
      if(child.exitCode===null&&child.signalCode===null){const done=once(child,'exit');child.kill('SIGKILL');await done;}
     }
-    assert(io.load());assert(fs.existsSync(path.join(cfg.dir,'control/draining')));
+    assert(io.load());assert.equal(fs.existsSync(path.join(cfg.dir,'control/draining')),!(version===2&&pause==='save:prepared')&&pause!=='drain:false');
     let r;for(let n=0;n<20;n++){r=await worker(cfg,{action:'recover'});if(r.code!=='DEPLOY_BUSY')break;await new Promise(resolve=>setTimeout(resolve,10))}
     assert.equal(r.ok,true,r.code);
     const active=await io.find('noox-v2-preview');
-    if(pause==='save:committed')assert.notEqual(active.id,cfg.previous);else assert.equal(active.id,cfg.previous);
+    if(['save:committed','drain:false'].includes(pause))assert.notEqual(active.id,cfg.previous);else assert.equal(active.id,cfg.previous);
+    if(pause==='drain:false')assert.equal((await io.status(active.id)).ffmpeg,true);
     await restored(cfg,io,active.id);
    }));
   await test('real Docker: desired live refuses deploy without stopping previous container',()=>sandbox(images,async(cfg,io)=>{
@@ -156,9 +162,9 @@ async function restored(cfg,io,expected=cfg.previous) {
    for(let n=0;n<5;n++){const r=await worker(cfg);assert.equal(r.ok,true,r.code)}
    const ids=cli(['container','ls','--all','--no-trunc','--filter',`label=${label}=${cfg.session}`,'--format','{{.ID}}']).trim().split('\n');
    const archives=[];for(const id of ids){if(id===original)continue;const c=await io.inspect(id);if(c.name.startsWith('noox-v2-preview-archive-'))archives.push(c)}
-   assert.equal(archives.length,4);assert.equal(retention(archives).length,2);
+   assert.equal(archives.length,version===2?0:4);assert.equal(retention(archives).length,version===2?0:2);
    for(const c of archives)assert.equal(raw(c.id,cfg).State.Running,false);
-   assert.equal(ids.length,7); // active + immediate rollback + four historicals + original
+   assert.equal(ids.length,version===2?3:7); // v2 same-image retries preserve the current container
    assert.equal(raw(original,cfg).State.Status,originalState);
   }));
  }finally{

@@ -1,0 +1,40 @@
+name: NOOX TEST - Deploy completed signed build
+on:
+  push:
+    branches: [test]
+    paths:
+      - 'noox-docker/**'
+      - 'deploy/test/**'
+      - '.github/workflows/noox-test.yml'
+permissions:
+  contents: read
+  actions: read
+  packages: read
+concurrency:
+  group: noox-test-deployment
+  cancel-in-progress: false
+jobs:
+  deploy-completed-build:
+    if: github.repository == 'Syst3n/noox' && github.repository_id == '1452151080' && github.event_name == 'push' && github.ref == 'refs/heads/test'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Wait for separate build to complete and verify its signed immutable artifact
+        id: build
+        env:
+          NOOX_TEST_METADATA_TOKEN: ${{ github.token }}
+        run: node deploy/test/ci-build-record.js
+      - name: Verify installed root gateway and send exactly one signed TEST request
+        if: steps.build.outputs.deploy == 'true'
+        env:
+          NOOX_TEST_METADATA_TOKEN: ${{ github.token }}
+          NOOX_TEST_CI_SSH_PRIVATE_KEY: ${{ secrets.NOOX_TEST_CI_SSH_PRIVATE_KEY }}
+          NOOX_TEST_CI_SSH_PUBLIC_FINGERPRINT: ${{ vars.NOOX_TEST_CI_SSH_PUBLIC_FINGERPRINT }}
+        run: node deploy/test/deploy-from-ci.js
