@@ -1,6 +1,6 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),{spawnSync}=require('node:child_process');
-const {sendRequest,sendGatewayCheck}=require('./send-request'),{temp}=require('./ci-build-record');
+const {sendRequest,sendGatewayCheck,remoteErrorCode}=require('./send-request'),{temp}=require('./ci-build-record');
 const CLIENT='SHA256:FRDGhvxFkpls4LUyzQ4Q82ujDBDm2mgLY4iy4THWY0M';
 const HOST_HASH='511ba56ccc2067909de9f1711eb007c11de209069ed0942fab9ca60decb91bba';
 const fail=code=>{throw Error(code)};
@@ -36,5 +36,6 @@ async function deployFromCi({mode='deploy',environment=process.env,policy=requir
 }
 if(require.main===module)(async()=>{if(process.argv.length>3||(process.argv.length===3&&process.argv[2]!=='--check'))fail('CI_DEPLOY_CONTEXT_REJECTED');
  process.umask(0o077);console.log(JSON.stringify(await deployFromCi({mode:process.argv[2]==='--check'?'check':'deploy'})));
-})().catch(e=>{console.error(/^CI_DEPLOY_[A-Z_]+$/.test(e?.message)?e.message:'CI_DEPLOY_RESULT_UNVERIFIED');process.exitCode=1});
+})().catch(e=>{const code=remoteErrorCode(e?.remoteCode);if(code)console.error(JSON.stringify({result:'NOOX_TEST_CI_DEPLOY_NOT_CONFIRMED',remoteCode:code,automaticRetry:false}));
+ else console.error(/^CI_DEPLOY_[A-Z_]+$/.test(e?.message)?e.message:'CI_DEPLOY_RESULT_UNVERIFIED');process.exitCode=1});
 module.exports={deployFromCi};

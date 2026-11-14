@@ -4,6 +4,10 @@ const fs = require('node:fs');
 const { execFile } = require('node:child_process');
 const { encodeFrame, validateResult, COMMAND } = require('./request-protocol');
 const { DEPLOY_USER } = require('./account-policy');
+const REMOTE_CODES=new Set(['DEPLOY_REQUEST_REJECTED','DEPLOY_CALLER_REJECTED','DEPLOY_RESULT_UNVERIFIED','DEPLOY_REQUEST_FAILED',
+ 'IMAGE_SIGNATURE_REJECTED','CI_RUN_NOT_APPROVED','CI_METADATA_QUERY_FAILED','DEPLOY_BUSY','TEST_BUSY_OR_UNVERIFIED',
+ 'DRAIN_NOT_ACKNOWLEDGED','ROLLBACK_FAILED_LOCK_RETAINED','DEPLOY_GATEWAY_INACTIVE','GATEWAY_CONTEXT_REJECTED','DEPLOY_ACCOUNT_NOT_ISOLATED']);
+const remoteErrorCode=value=>REMOTE_CODES.has(value)?value:undefined;
 
 function credentialFile(file, privateMode, owner) {
   if (typeof file !== 'string' || !/^\/[A-Za-z0-9_./-]{1,1023}$/.test(file)) throw Error();
@@ -35,13 +39,16 @@ function transport(config, bytes, parse,
   } catch { throw Error('SSH_CONFIGURATION_REJECTED'); }
 
   return new Promise((resolve, reject) => {
-    const fail = () => reject(Error('DEPLOY_RESULT_UNVERIFIED'));
+    const fail = remoteCode => {const error=Error('DEPLOY_RESULT_UNVERIFIED');if(REMOTE_CODES.has(remoteCode))error.remoteCode=remoteCode;reject(error)};
     try {
       const child = execute('/usr/bin/ssh', args, {
         env: { PATH: '/usr/bin:/bin', LANG: 'C', LC_ALL: 'C' },
         encoding: 'utf8', timeout: timeoutMs, maxBuffer: 4096, windowsHide: true
-      }, (error, stdout) => {
-        if (error) return fail();
+      }, (error, stdout, stderr) => {
+        if (error) {
+          const code=typeof stderr==='string'&&stderr.endsWith('\n')?stderr.slice(0,-1):null;
+          return fail(error.code===1&&stdout===''&&REMOTE_CODES.has(code)?code:undefined);
+        }
         try {
           resolve(parse(stdout));
         } catch { fail(); }
@@ -76,4 +83,4 @@ if (require.main === module) {
   process.stderr.write('NOOX_TEST_V2_EM_PREPARACAO: SSH sender not activated\n');
   process.exitCode = 1;
 }
-module.exports = { sendRequest, sendGatewayCheck };
+module.exports = { sendRequest, sendGatewayCheck, remoteErrorCode };

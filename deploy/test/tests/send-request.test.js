@@ -120,3 +120,13 @@ test('timeout, exit failure, stderr secrets and synchronous process errors never
   }
   await assert.rejects(c.invoke({ execute: () => { throw Error(TOKEN); } }), /^Error: DEPLOY_RESULT_UNVERIFIED$/);
 }));
+test('sender preserves only exact advertised root error codes without stderr, credentials or automatic retry',()=>scenario(async c=>{
+ for(const [stderr,exit,stdout,expected] of [['TEST_BUSY_OR_UNVERIFIED\n',1,'','TEST_BUSY_OR_UNVERIFIED'],['CI_METADATA_QUERY_FAILED\n',1,'','CI_METADATA_QUERY_FAILED'],
+  ['DEPLOY_REQUEST_FAILED\n',1,'','DEPLOY_REQUEST_FAILED'],[TOKEN+'\n',1,'',undefined],['DEPLOY_BUSY\n'+TOKEN,1,'',undefined],
+  ['DEPLOY_BUSY\r\n',1,'',undefined],['DEPLOY_BUSY\n',255,'',undefined],['DEPLOY_BUSY\n',1,'partial',undefined]]){
+  fs.writeFileSync(c.script,`process.stdin.resume();process.stdin.on('end',()=>{process.stdout.write(${JSON.stringify(stdout)});process.stderr.write(${JSON.stringify(stderr)});process.exit(${exit})});`);
+  let calls=0;await assert.rejects(c.invoke({execute:(...args)=>{calls++;return c.transport(...args)}}),e=>{
+   assert.equal(e.message,'DEPLOY_RESULT_UNVERIFIED');assert.equal(e.remoteCode,expected);assert(!JSON.stringify(e).includes(TOKEN));assert.equal(e.cause,undefined);return true;
+  });assert.equal(calls,1);
+ }
+}));
