@@ -66,3 +66,11 @@ continua exigindo verificação atual de atividade e procedimento de recuperaç�
 e Python 3 já disponíveis; não instala pacotes. Código retido divergente é
 preservado e rejeitado. Reutilizar a fonte não dispensa o perfil de bootstrap:
 a assinatura e o HEAD/run são conferidos de novo a cada execução.
+
+## Resultado do proprietário
+
+O proprietário confirmou NOOX_TEST_SIGNED_IMAGE_REHEARSED para a imagem acima,
+snapshot e hash fixados: 401/200, guardVerified/playbackControlVerified/sourceStable
+true, liveDataWrites/testContainerChanges false e deployment disabled. A nova
+permissão de leitura do registro foi autorizada pelo fluxo do GitHub no terminal.
+[INITIAL-MIGRATION.md](INITIAL-MIGRATION.md) prepara a primeira troca supervisionada.
