@@ -11,7 +11,8 @@ const commit='a'.repeat(40);let root,daemon,logPolicy,owned=false,userCreated=fa
 function run(bin,args,input){return spawnSync(bin,args,{input,encoding:'utf8',timeout:20000,maxBuffer:1048576,env:ENV})}
 function must(bin,args,input){const r=run(bin,args,input);if(r.status!==0)nativeFailure={binary:path.basename(bin),status:r.status,
  missing:/not found|No such file/.test(r.stderr),alreadyExists:/already exists|not unique/.test(r.stderr),permission:/Permission denied/.test(r.stderr),
- privilegeSeparation:/privilege separation/.test(r.stderr),policySyntax:/syntax error/.test(r.stderr)};assert.equal(r.status,0,'fixture system command failed');return r.stdout}
+ privilegeSeparation:/privilege separation/.test(r.stderr),policySyntax:/syntax error/.test(r.stderr),
+ diagnostic:r.stderr.replace(/\/[A-Za-z0-9_.\/-]+/g,'<fixture-path>').slice(0,350)};assert.equal(r.status,0,'fixture system command failed');return r.stdout}
 function write(p,text,mode){fs.writeFileSync(p,text,{mode,flag:'wx'});fs.chmodSync(p,mode)}
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 (async()=>{

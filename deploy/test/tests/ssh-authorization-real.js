@@ -103,7 +103,8 @@ async function unusedPort() {
     if (r.error || (r.status !== 0 && !denied) || r.stderr) {
       nativeCommandFailure = { binary: path.basename(binary), operation: ['passwd', 'group', 'shadow'].includes(args[0]) ? args[0] : 'fixed-operation',
         status: r.status, timedOut: r.error?.code === 'ETIMEDOUT', stderrPresent: Boolean(r.stderr),
-        accountBusy: /currently used by process/.test(r.stderr || ''), hostResolution: /unable to resolve host/.test(r.stderr || '') };
+        accountBusy: /currently used by process/.test(r.stderr || ''), hostResolution: /unable to resolve host/.test(r.stderr || ''),
+        diagnostic: binary==='/usr/sbin/usermod'?(r.stderr||'').replace(/\/[A-Za-z0-9_.\/-]+/g,'<fixture-path>').slice(0,350):undefined };
       throw Error('SSH_INSTALL_SYSTEM_CHECK_FAILED');
     }
     return r.stdout;
