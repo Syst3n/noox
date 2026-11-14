@@ -51,6 +51,13 @@ jobs:
             PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LANG=C LC_ALL=C \
             GITHUB_ACTIONS=true NOOX_DISPOSABLE_ACCOUNT_TEST=1 \
             "$noox_node" "$GITHUB_WORKSPACE/deploy/test/tests/prepare-account-real.js"
+      - name: Prove private snapshot restore with actual UID/GID 1000 on this disposable runner
+        run: |
+          noox_node=$(command -v node)
+          sudo --non-interactive -- /usr/bin/env -i \
+            PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LANG=C LC_ALL=C \
+            GITHUB_ACTIONS=true NOOX_DISPOSABLE_SNAPSHOT_TEST=1 \
+            "$noox_node" "$GITHUB_WORKSPACE/deploy/test/tests/snapshot-ownership-real.js"
   syntax:
     runs-on: ubuntu-latest
     steps:

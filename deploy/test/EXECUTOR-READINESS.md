@@ -59,3 +59,11 @@ preservação de dados/marker/journal, contexto e CLI somente check. O ensaio
 Docker existente também exerce o mesmo template Go e o worker HTTP real em seu
 contêiner descartável, conferindo que não imprime credencial e preserva state.json.
 O CI desta revisão e o relatório da VPS devem ser conferidos separadamente.
+
+## Próxima etapa preparada
+
+O relatório do proprietário confirmou inatividade, dados 1000:1000/0700, espaço
+e os dois IDs esperados. [TEST-SNAPSHOT.md](TEST-SNAPSHOT.md) descreve a cópia
+privada e a restauração em diretório separado, sem interromper o contêiner.
+Ainda não há recibo dessa operação na VPS; o check acima continua reportando
+`snapshotRestoreProven=false` e não habilita implantação automática.
