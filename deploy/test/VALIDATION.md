@@ -1,5 +1,14 @@
 # Validação desta entrega
 
+- O proprietário confirmou o ensaio privado: sintaxe e políticas aceitas,
+  baseline preservado, nenhuma alteração/reload/login. Causa original pendente.
+  A nova sonda rastreada publica temporariamente nos quatro paths e recarrega
+  SSH mantendo a conta expirada/nologin. Quatro testes novos cobrem restauração,
+  falha original separada da limpeza, estado transitório e evidência preservada.
+  O job Ubuntu acrescenta reload real, login recusado e SIGKILL/recuperação;
+  CI desta revisão deve ser consultado separadamente. Journal antigo intacto.
+  [SSH-DIAGNOSTIC-INSTALL.md](SSH-DIAGNOSTIC-INSTALL.md) descreve os efeitos.
+
 - Cinco testes desta revisão cobrem o ensaio privado de pré-autenticação com
   sshd nativo e o fallback limitado de auth.log. O relatório real da VPS confirmou
   rollback completo, mas a causa original ainda está pendente. O ensaio não

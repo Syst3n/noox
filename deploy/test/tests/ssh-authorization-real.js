@@ -12,7 +12,7 @@ const { configSnapshot } = require('../plan-ssh-authorization');
 const { installDiagnostic, localProbe } = require('../install-ssh-diagnostic');
 const { validateServiceUnit, parseServiceProperties } = require('../ssh-system-service');
 const { USER, policy, authorizedKey, inspectEffective } = require('../ssh-authorization');
-let phase = 'fixture-gates', daemon, root, serverLog, sessionStatus, unitDiagnostic;
+let phase = 'fixture-gates', daemon, root, serverLog, sessionStatus, unitDiagnostic, probeSummary;
 const env = { PATH: '/usr/sbin:/usr/bin:/sbin:/bin', HOME: '/root', LANG: 'C', LC_ALL: 'C' };
 function run(binary, args, input) { return spawnSync(binary, args, { input, encoding: 'utf8', timeout: 10000, env, maxBuffer: 1024 * 1024 }); }
 function required(binary, args) { const r = run(binary, args); assert.equal(r.status, 0, 'fixture command failed'); return r.stdout; }
@@ -164,15 +164,71 @@ installDiagnostic({...options,mode:'apply',probe:()=>{throw Error('PROBE_MUST_NO
   assert.equal((await installDiagnostic({ ...installOptions, mode: 'disable' })).phase, 'disabled');
   assert.equal(ssh(diagnostic).status, 255);
   for (const file of [command, shell, keyfile, dropin]) assert(!fs.existsSync(file));
+  phase = 'traced-preauth-probe';
+  const tools = path.join(base, 'tools'); fs.mkdirSync(tools, { mode: 0o700 });
+  const preserved = path.join(tools, 'ssh-diagnostic-f528ce4cf821be9c37ead9bfcf7c9de60a4463c8'); fs.mkdirSync(preserved, { mode: 0o700 });
+  const sourceNames = ['install-ssh-diagnostic.js','ssh-system-service.js','ssh-auth-shell.sh','ssh-auth-check.sh','plan-ssh-authorization.js',
+    'prepare-account.js','flock.js','account-policy.js','account-layout.js','ssh-authorization.js','ssh-host-probe.js'];
+  for (const name of sourceNames) { const p = path.join(preserved, name); fs.copyFileSync(path.resolve(__dirname, '..', name), p); fs.chmodSync(p, 0o600); }
+  const probeInput = path.join(root, 'probe-input'); fs.mkdirSync(probeInput, { mode: 0o700 });
+  for (const name of ['probe-ssh-preauth-live.js', 'diagnose-ssh-install.js']) {
+    const p = path.join(probeInput, name); fs.copyFileSync(path.resolve(__dirname, '..', name), p); fs.chmodSync(p, 0o600);
+  }
+  const { probePreauth } = require(path.join(probeInput, 'probe-ssh-preauth-live.js'));
+  const { diagnose } = require(path.join(probeInput, 'diagnose-ssh-install.js'));
+  const probePaths = [command, shell, keyfile, dropin], configurationPin = installOptions.configurationPin;
+  const diagnosticOptions = { base, home, config, dropins, paths: probePaths, configPin: configurationPin, authLogs: [], nologinPaths: [] };
+  const probeDiagnostic = () => ({ ...diagnose(diagnosticOptions), sshServiceActive: daemon.exitCode === null });
+  const probeOptions = { base, home, config, dropins, paths: probePaths, configurationPin, clientPin, shellBytes,
+    planOptions: installOptions.planOptions, diagnostic: probeDiagnostic,
+    serviceGate: async () => ({ digest: 'f'.repeat(64), snapshot: { activeState: 'active', loaded: true, canReload: true } }),
+    reload: async () => { daemon.kill('SIGHUP'); await wait(200); assert.equal(daemon.exitCode, null); return { status: 0, stdout: '', stderr: '' }; } };
+  const originalDisabled = fs.readFileSync(journalPath), originalPreparation = fs.readFileSync(path.join(base, 'state/account-preparation.json'));
+  const probeResult = await probePreauth({ ...probeOptions, checkpoint: stage => {
+    if (stage === 'published-files' || stage === 'native-policies-after-reload') {
+      assert.equal(ssh(diagnostic).status, 255);
+      const p = required('/usr/bin/getent', ['passwd', USER]).trim().split(':'); assert.equal(p[6], '/usr/sbin/nologin');
+      assert.equal(required('/usr/bin/getent', ['shadow', USER]).trim().split(':')[7], '1');
+    }
+  } });
+  probeSummary = { failure: probeResult.failure, cleanupFailure: probeResult.cleanupFailure, baselineRestored: probeResult.baselineRestored };
+  assert.equal(probeResult.failure, null); assert.equal(probeResult.cleanupFailure, null);
+  assert.equal(probeResult.baselineRestored, true); assert.equal(probeResult.accountChanges, false); assert.equal(probeResult.authenticationAttempted, false);
+  assert(fs.readFileSync(journalPath).equals(originalDisabled));
+  assert(fs.readFileSync(path.join(base, 'state/account-preparation.json')).equals(originalPreparation));
+  phase = 'traced-preauth-sigkill-recovery';
+  const liveRecord = path.join(base, 'state/ssh-preauth-live-probe.json');
+  fs.renameSync(liveRecord, path.join(root, 'completed-preauth-probe-record.json')); // fixture-only archive, no production reset API
+  const probeDriver = path.join(root, 'kill-probe-driver.js');
+  const probeData = { base, home, config, dropins, paths: probePaths, configurationPin, clientPin, shellBytes, planOptions: installOptions.planOptions };
+  fs.writeFileSync(probeDriver, `const {probePreauth}=require(${JSON.stringify(path.join(probeInput, 'probe-ssh-preauth-live.js'))});
+const {diagnose}=require(${JSON.stringify(path.join(probeInput, 'diagnose-ssh-install.js'))});
+const options=${JSON.stringify(probeData)};
+options.diagnostic=()=>({...diagnose(${JSON.stringify(diagnosticOptions)}),sshServiceActive:true});
+options.serviceGate=async()=>({digest:'f'.repeat(64),snapshot:{activeState:'active',loaded:true,canReload:true}});
+options.reload=async()=>{process.kill(${daemon.pid},'SIGHUP');await new Promise(r=>setTimeout(r,200));return{status:0,stdout:'',stderr:''}};
+options.checkpoint=p=>{if(p==='reload-intent')process.kill(process.pid,'SIGKILL')};
+probePreauth(options).catch(()=>process.exit(9));
+`, { mode: 0o600 });
+  const probeKilled = run(process.execPath, [probeDriver]); assert.equal(probeKilled.signal, 'SIGKILL');
+  assert.equal(ssh(diagnostic).status, 255); assert.equal(required('/usr/bin/getent', ['shadow', USER]).trim().split(':')[7], '1');
+  await wait(100);
+  const recoveredProbe = await probePreauth({ ...probeOptions, mode: 'recover' });
+  assert.equal(recoveredProbe.baselineRestored, true); assert.equal(recoveredProbe.cleanupFailure, null);
+  assert(fs.readFileSync(journalPath).equals(originalDisabled));
+  assert(fs.readFileSync(path.join(base, 'state/account-preparation.json')).equals(originalPreparation));
+  assert.equal(ssh(diagnostic).status, 255);
+  for (const file of probePaths) assert(!fs.existsSync(file));
   for (const [db, bytes] of tables) assert.equal(table(db), bytes);
   for (const [file, bytes] of globals) assert.deepEqual(optional(file), bytes);
   assert(fs.readFileSync(config).equals(before)); assert(fs.readFileSync(path.join(base, 'state/account-preparation.json')).equals(ledger));
   for (const file of ACTIVE_PATHS) assert(!fs.existsSync(file));
   assert(!fs.existsSync(BASE)); assert(!fs.existsSync(HOME));
-  console.log('NOOX_DISPOSABLE_SSH_AUTHORIZATION_REAL_OK: transactional install/reload/disable, real authentication and restrictions, restricted login shell, failed reload rollback, SIGKILL recovery, sudo denied, global and legacy state preserved; fixture only');
+  console.log('NOOX_DISPOSABLE_SSH_AUTHORIZATION_REAL_OK: install/disable and traced preauth probe, real reloads, denied login throughout preauth, SIGKILL recovery, original journals/account preserved, global and legacy state preserved; fixture only');
 })().catch(error => {
   const code = /^(SSH_AUTH|SSH_INSTALL|ACCOUNT)_[A-Z_]+$/.test(error?.message) ? error.message : 'FIXTURE_ASSERTION_FAILED';
   console.error('NOOX_DISPOSABLE_SSH_AUTHORIZATION_REAL_FAILED phase=' + phase + ' code=' + code); process.exitCode = 1;
+  if (phase.startsWith('traced-preauth') && probeSummary) console.error(JSON.stringify({ fixtureOnly: true, ...probeSummary }));
   if (phase === 'packaged-service-format') console.error(JSON.stringify(unitDiagnostic || { fixtureOnly: true, metadataUnavailable: true }));
   if (phase === 'authenticated-session') {
     const log = serverLog && fs.existsSync(serverLog) ? fs.readFileSync(serverLog, 'utf8') : '';

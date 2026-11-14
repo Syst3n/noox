@@ -183,3 +183,47 @@ serviço global. Na VPS todos os campos reais ainda precisam passar --plan.
 O resultado do CI deve ser conferido separadamente. Login externo pelo CI,
 isolamento por Environment/branch, sudo/executor e migração/restauração do TEST
 continuam pendentes. Deploy automático segue desativado.
+
+
+## Sonda rastreada antes de autenticação
+
+O proprietário confirmou que `check-ssh-preauth.js --check` passou publicação
+privada, candidato, sintaxe e políticas sem mudança de conta/configuração ou
+reload. O baseline continuou preservado; logs limitados não localizaram eventos.
+Isso não identifica a causa da instalação anterior. A fonte f528ce4c e o journal
+terminal disabled continuam intactos; não reaplicar o instalador nem apagar o journal.
+
+`probe-ssh-preauth-live.js --probe` executa uma transação limitada nos quatro
+paths reais de diagnóstico, mantendo a conta expirada, senha bloqueada e shell
+nologin durante todo o ensaio. Não chama usermod, não faz login, não abre a chave
+privada, não instala sudo e não chama Docker. Confere os onze hashes da fonte
+preservada, o baseline aprovado e as políticas das outras contas antes de publicar.
+Consulta `ssh -G` sem conexão e com identidades /dev/null para conferir opções.
+
+A sonda grava cada intenção/etapa em `state/ssh-preauth-live-probe.json`, separado
+do journal anterior. Publica os quatro arquivos por link exclusivo, valida
+sshd -t/-T, executa somente reload de ssh.service e registra imediatamente o
+estado e a validação do serviço. Depois remove apenas arquivos próprios
+com hashes, modos, dispositivo/inode e links correspondentes; restaura o baseline
+e recarrega novamente se houve intenção de reload. Um estado reloading imediato
+é hipótese a observar, não causa comprovada; não relaxa o gate do instalador.
+A limpeza pode aguardar até três segundos por active, mantendo as demais regras.
+
+Antes de publicar, preserva esta sonda e seu coletor root 0600 em uma pasta
+root 0700 `tools/ssh-preauth-probe-<digest>`. O JSON devolve falha original e falha
+de limpeza separadas, estados sanitizados, confirmação de baseline e o comando
+`--recover` dessa mesma fonte. Não retorna stderr bruto/configuração/shadow/chaves.
+Um segundo --probe recusa o registro existente; --recover apenas limpa o próprio
+inventário e restaura o baseline. Não habilita conta nem reinicia a instalação.
+Manter o terminal administrativo aberto durante o ensaio.
+
+Em SIGKILL a conta continua expirada/nologin. Usar a fonte preservada com
+--recover. Arquivo parcial, inode desconhecido, diretório alterado ou interrupção
+entre criar um recurso e registrar sua identidade provocam preservação e recusa,
+sem apagar recursos cuja propriedade não possa ser comprovada. O registro
+anterior disabled e a preparação devem permanecer byte a byte iguais.
+
+Quatro testes novos cobrem sucesso/restauração, falha de reload sem vazamento,
+estado transitório e conteúdo desconhecido preservado. A fixture Ubuntu própria
+exercita publicação/reload reais com login recusado, SIGKILL e recuperação pela
+sonda, preservando os journals e a conta bloqueada. Não usa a VPS ou seus Secrets.
