@@ -126,3 +126,30 @@ Reconciliar transação do executor sem token ou rede GitHub:
 Esses comandos não integram o fluxo cotidiano de publicação. Uma atualização
 de código do executor root exige outro pacote/instalador revisado; o frame do
 CI nunca atualiza o próprio runtime privilegiado.
+
+## Compatibilidade do token temporário do GitHub
+
+A primeira tentativa após o merge de #13 foi recusada pelo cliente antes do SSH:
+CI_BUILD_TOKEN_REJECTED. O token real tem 377 caracteres e usa pontuação de
+base64url/JWT; o contrato histórico limitava a 255 alfanuméricos/underscore.
+O valor nunca foi impresso. O diagnóstico publicou somente tamanho/classes e
+comprovou acesso read-only ao repositório. A validação corrigida também passou
+com o token real no CI.
+
+O runtime anterior 879fd7f está confirmado na VPS. O alvo de compatibilidade é
+39d57b4c147bbaeee4b96150343657cda80440f8, com validador opaco limitado a 2048
+caracteres, sem espaços/controles. Assinatura, run/HEAD e frame de 16KiB continuam
+obrigatórios. Não é uma autenticação baseada no formato do token: GitHub verifica
+a credencial e o root verifica a imagem/CI separadamente.
+
+A atualização owner-only conserva a fonte anterior de 23 arquivos e a release,
+registra intent e a evidência pronta, desativa o gateway anterior, arquiva o
+registro desativado e instala a nova release. Reexecução reconcilia interrupções;
+não troca o contêiner nem grava dados. O lockfile de admissão existente é
+validado e preservado. Instalação na VPS e nova consulta externa ainda pendentes.
+Após atualizar, usar os comandos da nova fonte, em vez do desativador histórico:
+
+```sh
+/opt/noox-test-deploy/tools/node-v22.23.5-linux-x64/bin/node /opt/noox-test-deploy/tools/gateway-upgrade-39d57b4c147bbaeee4b96150343657cda80440f8/upgrade-gateway.js --disable 39d57b4c147bbaeee4b96150343657cda80440f8
+/opt/noox-test-deploy/tools/node-v22.23.5-linux-x64/bin/node /opt/noox-test-deploy/runtime-releases/39d57b4c147bbaeee4b96150343657cda80440f8/runtime/root-gateway.js --recover
+```
