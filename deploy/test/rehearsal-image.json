@@ -1,0 +1,20 @@
+{
+  "receipt": {
+    "sha": "4b304eee6e3e07cbff32d34d3347a69bea0f6e13",
+    "digest": "sha256:efcf373bd7cc9dab33762d8e423182007b5359355fcd501e4386e2a372a97a2b",
+    "image": "ghcr.io/syst3n/noox-test@sha256:efcf373bd7cc9dab33762d8e423182007b5359355fcd501e4386e2a372a97a2b",
+    "repository": "Syst3n/noox",
+    "ref": "refs/heads/test",
+    "workflow": ".github/workflows/noox-test.yml",
+    "runId": "43266860551",
+    "runAttempt": "1",
+    "remoteDeployment": "disabled"
+  },
+  "envelope": {
+    "version": 1,
+    "algorithm": "Ed25519",
+    "keyId": "587cffc8c9bcd05a68789b825f2bcddfe8694c72ee4f97ca65423e191eef973c",
+    "payload": "eyJ2ZXJzaW9uIjoxLCJwdXJwb3NlIjoibm9veC10ZXN0LWltYWdlLXYxIiwicmVwb3NpdG9yeSI6IlN5c3Qzbi9ub294IiwicmVmIjoicmVmcy9oZWFkcy90ZXN0Iiwid29ya2Zsb3ciOiIuZ2l0aHViL3dvcmtmbG93cy9ub294LXRlc3QueW1sIiwiY29tbWl0IjoiNGIzMDRlZWU2ZTNlMDdjYmZmMzJkMzRkMzM0N2E2OWJlYTBmNmUxMyIsImRpZ2VzdCI6InNoYTI1NjplZmNmMzczYmQ3Y2M5ZGFiMzM3NjJkOGU0MjMxODIwMDdiNTM1OTM1NWZjZDUwMWU0Mzg2ZTJhMzcyYTk3YTJiIiwiaW1hZ2UiOiJnaGNyLmlvL3N5c3Qzbi9ub294LXRlc3RAc2hhMjU2OmVmY2YzNzNiZDdjYzlkYWIzMzc2MmQ4ZTQyMzE4MjAwN2I1MzU5MzU1ZmNkNTAxZTQzODZlMmEzNzJhOTdhMmIiLCJydW5JZCI6IjQzMjY2ODYwNTUxIiwicnVuQXR0ZW1wdCI6IjEifQ",
+    "signature": "HI-JcqwIZmA0IZ7oos7slW1F2RWOH_z1gjG6D_X64t-xKXu51hz-8OU6JqArHcRfWQD-jWptyzav-ModWKl1CQ"
+  }
+}

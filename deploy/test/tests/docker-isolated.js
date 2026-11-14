@@ -6,6 +6,7 @@ const {execFileSync}=require('node:child_process');
 const assert=require('node:assert/strict');
 const crypto=require('node:crypto');
 const {INSPECT,ACTIVITY,PROBE_ENV}=require('../check-executor-readiness');
+const {PROBE:REHEARSAL_PROBE,validateProbe}=require('../rehearse-test-image');
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'noox-docker-'));
 const name='noox-codex-sandbox-'+crypto.randomBytes(8).toString('hex');
 const source=path.resolve(__dirname,'../../../noox-docker');
@@ -47,6 +48,19 @@ let created=false,stage='prepare';
   assert(refused,'container must not remove host marker');
   stage='restart';docker(['container','restart',name]);
   const s=await status();assert.equal(s.draining,true);assert.equal(s.playbackMode,'finish');
+  stage='rehearsal-readonly';docker(['container','rm','--force',name]);created=false;
+  // Same short-lived probe as the owner rehearsal, with only disposable app/data.
+  // No root account tools, registry credentials or VPS paths are used here.
+  docker(['container','create','--name',name,'--network','none','--read-only','--init','--restart','no',
+   '--user',`${uid}:${gid}`,'--cap-drop','ALL','--security-opt','no-new-privileges:true','--pids-limit','128','--memory','512m',
+   '--env','NOOX_USER=test','--env','NOOX_PASSWORD=isolated-test-password','--env','NOOX_BIND=127.0.0.1',
+   '--env','NOOX_DEPLOY_MARKER=/run/noox-deploy/draining',
+   '--mount',`type=bind,src=${dir}/app,dst=/app,readonly`,
+   '--mount',`type=bind,src=${dir}/data,dst=/app/data,readonly`,
+   '--mount',`type=bind,src=${dir}/control,dst=/run/noox-deploy,readonly`,
+   '--entrypoint','node','node:22-bookworm-slim','-e',REHEARSAL_PROBE]);created=true;
+  const checked=validateProbe(docker(['container','start','--attach',name]));assert.equal(checked.mutationsBlocked,true);
+  assert(fs.readFileSync(path.join(dir,'data/state.json')).equals(preserved));
   console.log('Isolated Docker: HTTP, read-only marker and restart passed (network none)');
  }finally{
   if(created)docker(['container','rm','--force',name]);

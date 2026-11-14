@@ -58,3 +58,12 @@ ambiente. Fonte retida diferente é preservada e rejeitada, nunca sobrescrita.
 O resultado esperado é `NOOX_TEST_SNAPSHOT_RESTORE_VERIFIED` com recibo completo.
 Somente esse resumo deve ser compartilhado. O recibo comprova esta cópia e esta
 verificação, sem habilitar deploy ou selecionar versão ativa do runtime.
+
+## Resultado na VPS
+
+O proprietário confirmou o resultado esperado para snapshot
+`ecc4d08887bd0201282f021737490246`, 4 arquivos, 2 diretórios e 4699 bytes;
+manifesto `d1d4113cd2a329e4a938ed47b4eaf0d1d4f09d00cfdd062a751ce718aa725124`.
+restoreVerified/sourceStable foram true, com contêineres preservados, sem escrita
+nos dados ativos ou mudança de conta. [IMAGE-REHEARSAL.md](IMAGE-REHEARSAL.md)
+prepara o ensaio da imagem assinada usando esse backup em somente leitura.
