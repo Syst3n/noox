@@ -1,4 +1,4 @@
-# Instalação do gateway restrito — preparação
+# Gateway restrito do TEST
 
 O proprietário confirmou a primeira migração do TEST na VPS. Contêiner gerenciado
 ativo `0a94edd9a2a8af39f00bc5d580496913545887fc00c8487766d3451f2300a7be`, commit
@@ -58,8 +58,10 @@ commit já liberado, pacote, registro privado, entrada root e limpeza de token.
 Uma fixture Ubuntu separada testa SSH/sudo reais, inclusive NOLOG_INPUT com
 log_input configurado para o usuário, restauração do diagnóstico e recusa de
 shell/Docker/argumentos. Nenhuma chave ou VPS Secret é usada nesses testes.
-Preflight da implantação atual é seam na fixture; execução real do instalador,
-consulta externa e deploy via CI ainda estão pendentes.
+Preflight da implantação atual é seam na fixture. A instalação real foi
+confirmada pelo proprietário com NOOX_TEST_GATEWAY_INSTALLED, sem mudanças
+de dados/contêiner. A consulta externa passou; o primeiro deploy ainda será
+verificado após integração na branch test.
 
 A integração futura usa workflow on:push separado na branch test, que aguarda
 o workflow de build concluir com sucesso. Não altera MAIN nem aceita run ainda
@@ -86,9 +88,10 @@ preserva uma live em andamento. Uma imagem diferente ainda exige inatividade.
 O pin do runtime no cliente aponta para o commit imutável de fonte
 879fd7f86d3524dca13c0701fcda3f057ba73720. O bootstrap confere os hashes dos
 23 arquivos antes de executar o instalador e conserva a fonte para --disable
-sem GitHub. Instalação na VPS, consulta externa e integração na branch test
-ainda estão pendentes. Uma consulta externa separada verificará UID0/UID500 sem
-deploy antes dessa integração. Os entry points históricos continuam fechados.
+sem GitHub. Instalação na VPS e consulta externa foram comprovadas. O run
+[43644692646](https://github.com/Syst3n/noox/actions/runs/43644692646) confirmou
+NOOX_TEST_CI_ROOT_GATEWAY_VERIFIED sem deploy. Integração e primeiro deploy
+na branch test serão verificados a seguir. Os entry points históricos continuam fechados.
 
 A nova aplicação mantém interface de guard v1 e passa a esperar todas as
 mutações em curso terminarem antes de drainReady. Intenção de transmissão já
@@ -102,3 +105,24 @@ NOLOG_INPUT mesmo com log_input habilitado. O binário e a fonte copiados do
 runner são explicitamente selados como root-owned, como na VPS. Sintaxe sudoers
 é validada com arquivo explícito e propriedade/escrita são verificadas à parte;
 isso preserva modos seguros já existentes sem normalizar políticas globais.
+
+## Comandos administrativos conservados na VPS
+
+Executar como root somente para diagnóstico/recuperação da própria transação.
+Não apagar marker ou journal manualmente para contornar uma recusa de live.
+
+Desativar o gateway e restaurar o diagnóstico SSH:
+
+```sh
+/opt/noox-test-deploy/tools/node-v22.23.5-linux-x64/bin/node /opt/noox-test-deploy/tools/gateway-installer-879fd7f86d3524dca13c0701fcda3f057ba73720/install-gateway.js --disable 879fd7f86d3524dca13c0701fcda3f057ba73720
+```
+
+Reconciliar transação do executor sem token ou rede GitHub:
+
+```sh
+/opt/noox-test-deploy/tools/node-v22.23.5-linux-x64/bin/node /opt/noox-test-deploy/runtime-releases/879fd7f86d3524dca13c0701fcda3f057ba73720/runtime/root-gateway.js --recover
+```
+
+Esses comandos não integram o fluxo cotidiano de publicação. Uma atualização
+de código do executor root exige outro pacote/instalador revisado; o frame do
+CI nunca atualiza o próprio runtime privilegiado.
