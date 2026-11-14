@@ -61,7 +61,7 @@ function collectReadiness({base=BASE,dataParent=DATA_PARENT,active=ACTIVE,owner=
   const safeTarget=expectedData&&noExtraMounts&&expectedPort&&c.privileged===false&&privateNamespaces;
   const blockers=[];if(!safeTarget)blockers.push('UNEXPECTED_TEST_ISOLATION');
   let activity={httpStatus:null,running:null,desired:null,uploading:null,savedDesired:null,ffmpeg:null,guardVersion:null,draining:null,drainReady:null};
-  if(safeTarget&&c.running===true){const r=docker(['container','exec','--user','1000:1000',...PROBE_ENV.flatMap(value=>['--env',value]),active,'node','-e',ACTIVITY]);
+  if(safeTarget&&c.running===true){const r=docker(['container','exec','--user','1000:1000',...PROBE_ENV.flatMap(value=>['--env',value]),c.id,'node','-e',ACTIVITY]);
     if(r.status===0)try{const a=JSON.parse(r.stdout);activity={httpStatus:[200,401,403,404,500,503].includes(a.httpStatus)?a.httpStatus:null,
       ...Object.fromEntries(['running','desired','uploading','savedDesired','ffmpeg','draining','drainReady'].map(k=>[k,typeof a[k]==='boolean'?a[k]:null])),guardVersion:a.guardVersion===1?1:null};}catch{}
   }

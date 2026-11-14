@@ -37,7 +37,7 @@ let created=false,stage='prepare';
   stage='read-only-executor-metadata';assert.equal(metadata.name,'/'+name);assert.match(metadata.id,/^[a-f0-9]{64}$/);assert.match(metadata.imageId,/^sha256:[a-f0-9]{64}$/);assert.equal(metadata.privileged,false);assert.equal(metadata.networkMode,'none');
   assert(!selected.includes('isolated-test-password'));
   const preserved=fs.readFileSync(path.join(dir,'data/state.json'));
-  stage='read-only-executor-status';const activity=JSON.parse(docker(['container','exec',...PROBE_ENV.flatMap(value=>['--env',value]),name,'node','-e',ACTIVITY]));
+  stage='read-only-executor-status';const activity=JSON.parse(docker(['container','exec',...PROBE_ENV.flatMap(value=>['--env',value]),metadata.id,'node','-e',ACTIVITY]));
   stage='read-only-executor-idle';assert.equal(activity.httpStatus,200);assert.equal(activity.ffmpeg,false);assert.equal(activity.savedDesired,false);assert.equal(activity.guardVersion,1);
   stage='read-only-executor-preservation';assert(fs.readFileSync(path.join(dir,'data/state.json')).equals(preserved));
   stage='marker';fs.writeFileSync(path.join(dir,'control/draining'),'');
