@@ -184,6 +184,10 @@ installDiagnostic({...options,mode:'apply',probe:()=>{throw Error('PROBE_MUST_NO
     serviceGate: async () => ({ digest: 'f'.repeat(64), snapshot: { activeState: 'active', loaded: true, canReload: true } }),
     reload: async () => { daemon.kill('SIGHUP'); await wait(200); assert.equal(daemon.exitCode, null); return { status: 0, stdout: '', stderr: '' }; } };
   const originalDisabled = fs.readFileSync(journalPath), originalPreparation = fs.readFileSync(path.join(base, 'state/account-preparation.json'));
+  const probeBaseline = probeDiagnostic();
+  probeSummary = { journalPhase: probeBaseline.journalPhase, account: probeBaseline.account,
+    ownedArtifactsAbsent: probeBaseline.ownedArtifactsAbsent, configurationUnchanged: probeBaseline.configurationUnchanged,
+    otherPoliciesPreserved: probeBaseline.otherPoliciesPreserved, sshServiceActive: probeBaseline.sshServiceActive };
   const probeResult = await probePreauth({ ...probeOptions, checkpoint: stage => {
     if (stage === 'published-files' || stage === 'native-policies-after-reload') {
       assert.equal(ssh(diagnostic).status, 255);
@@ -226,7 +230,7 @@ probePreauth(options).catch(()=>process.exit(9));
   assert(!fs.existsSync(BASE)); assert(!fs.existsSync(HOME));
   console.log('NOOX_DISPOSABLE_SSH_AUTHORIZATION_REAL_OK: install/disable and traced preauth probe, real reloads, denied login throughout preauth, SIGKILL recovery, original journals/account preserved, global and legacy state preserved; fixture only');
 })().catch(error => {
-  const code = /^(SSH_AUTH|SSH_INSTALL|ACCOUNT)_[A-Z_]+$/.test(error?.message) ? error.message : 'FIXTURE_ASSERTION_FAILED';
+  const code = /^(SSH_AUTH|SSH_INSTALL|SSH_LIVE_PROBE|SSH_REPORT|ACCOUNT)_[A-Z_]+$/.test(error?.message) ? error.message : 'FIXTURE_ASSERTION_FAILED';
   console.error('NOOX_DISPOSABLE_SSH_AUTHORIZATION_REAL_FAILED phase=' + phase + ' code=' + code); process.exitCode = 1;
   if (phase.startsWith('traced-preauth') && probeSummary) console.error(JSON.stringify({ fixtureOnly: true, ...probeSummary }));
   if (phase === 'packaged-service-format') console.error(JSON.stringify(unitDiagnostic || { fixtureOnly: true, metadataUnavailable: true }));
