@@ -2,7 +2,7 @@
 const { test } = require('node:test'), assert = require('node:assert/strict');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const { execFile } = require('node:child_process');
-const { sendRequest, sendGatewayCheck } = require('../send-request');
+const { sendRequest, sendGatewayCheck, transportFailure } = require('../send-request');
 const { fixture, TOKEN } = require('./request-fixture');
 
 async function scenario(fn) {
@@ -129,4 +129,19 @@ test('sender preserves only exact advertised root error codes without stderr, cr
    assert.equal(e.message,'DEPLOY_RESULT_UNVERIFIED');assert.equal(e.remoteCode,expected);assert(!JSON.stringify(e).includes(TOKEN));assert.equal(e.cause,undefined);return true;
   });assert.equal(calls,1);
  }
+}));
+test('SSH failure metadata contains only fixed categories, bounded counters and numeric exit status',()=>scenario(async c=>{
+ for(const [stderr,status,expected] of [['Permission denied (publickey).\n',255,'ssh-authentication'],['Host key verification failed.\n',255,'ssh-host-key'],
+ ['Connection refused\n',255,'ssh-connection'],['SSH_DISPOSABLE_OTHER\n',255,'ssh-exit'],[TOKEN,1,'remote-exit']]){
+  fs.writeFileSync(c.script,`process.stdin.resume();process.stdin.on('end',()=>{process.stderr.write(${JSON.stringify(stderr)});process.exit(${status})});`);
+  await assert.rejects(c.invoke({execute:c.transport}),e=>{assert.equal(e.transportFailure.reason,expected);assert.equal(e.transportFailure.exitCode,status);
+   assert.equal(e.transportFailure.stdoutBytes,0);assert(!JSON.stringify(e).includes(TOKEN));return true});
+ }
+ assert.equal(transportFailure({reason:TOKEN,exitCode:1,stdoutBytes:0,stderrBytes:0}),undefined);
+ assert.equal(transportFailure({reason:'remote-exit',exitCode:1,stdoutBytes:-1,stderrBytes:0}),undefined);
+ assert.equal(transportFailure({reason:'remote-exit',exitCode:1,stdoutBytes:0,stderrBytes:999999}),undefined);
+ assert.deepEqual(transportFailure({reason:'response',exitCode:null,stdoutBytes:10,stderrBytes:0,secret:TOKEN}),{reason:'response',exitCode:null,stdoutBytes:10,stderrBytes:0});
+ fs.writeFileSync(c.script,`process.stdin.resume();process.stdin.on('end',()=>{process.stderr.write(${JSON.stringify(TOKEN+'\nCI_METADATA_QUERY_FAILED\n')});process.exit(1)});`);
+ await assert.rejects(c.invoke({execute:c.transport}),e=>{assert.equal(e.remoteCode,undefined);assert.deepEqual(e.transportFailure.publicCodeHints,['CI_METADATA_QUERY_FAILED']);assert(!JSON.stringify(e).includes(TOKEN));return true});
+ assert.equal(transportFailure({reason:'process',exitCode:null,stdoutBytes:0,stderrBytes:0,publicCodeHints:[TOKEN]}).publicCodeHints,undefined);
 }));
