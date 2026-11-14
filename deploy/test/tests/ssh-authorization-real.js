@@ -169,11 +169,11 @@ installDiagnostic({...options,mode:'apply',probe:()=>{throw Error('PROBE_MUST_NO
   const preserved = path.join(tools, 'ssh-diagnostic-f528ce4cf821be9c37ead9bfcf7c9de60a4463c8'); fs.mkdirSync(preserved, { mode: 0o700 });
   const sourceNames = ['install-ssh-diagnostic.js','ssh-system-service.js','ssh-auth-shell.sh','ssh-auth-check.sh','plan-ssh-authorization.js',
     'prepare-account.js','flock.js','account-policy.js','account-layout.js','ssh-authorization.js','ssh-host-probe.js'];
-  for (const name of sourceNames) { const p = path.join(preserved, name); fs.copyFileSync(path.resolve(__dirname, '..', name), p); fs.chmodSync(p, 0o600); }
+  for (const name of sourceNames) { const p = path.join(preserved, name); fs.copyFileSync(path.resolve(__dirname, '..', name), p); fs.chownSync(p, 0, 0); fs.chmodSync(p, 0o600); }
   sourceMetadata = sourceNames.map(name => { const s = fs.statSync(path.join(preserved, name)); return { name, regular: s.isFile(), ownerRoot: s.uid === 0, modePrivate: (s.mode & 0o777) === 0o600, singleLink: s.nlink === 1, boundedSize: s.size <= 131072 }; });
   const probeInput = path.join(root, 'probe-input'); fs.mkdirSync(probeInput, { mode: 0o700 });
   for (const name of ['probe-ssh-preauth-live.js', 'diagnose-ssh-install.js']) {
-    const p = path.join(probeInput, name); fs.copyFileSync(path.resolve(__dirname, '..', name), p); fs.chmodSync(p, 0o600);
+    const p = path.join(probeInput, name); fs.copyFileSync(path.resolve(__dirname, '..', name), p); fs.chownSync(p, 0, 0); fs.chmodSync(p, 0o600);
   }
   const { probePreauth } = require(path.join(probeInput, 'probe-ssh-preauth-live.js'));
   const { diagnose } = require(path.join(probeInput, 'diagnose-ssh-install.js'));
