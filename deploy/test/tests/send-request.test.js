@@ -2,7 +2,7 @@
 const { test } = require('node:test'), assert = require('node:assert/strict');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const { execFile } = require('node:child_process');
-const { sendRequest } = require('../send-request');
+const { sendRequest, sendGatewayCheck } = require('../send-request');
 const { fixture, TOKEN } = require('./request-fixture');
 
 async function scenario(fn) {
@@ -73,6 +73,15 @@ test('invalid host, port, credentials and request never spawn SSH', () => scenar
   fs.chmodSync(c.config.identity, 0o644);
   await assert.rejects(c.invoke({ execute }), /SSH_CONFIGURATION_REJECTED/);
   assert.equal(calls, 0);
+}));
+test('root readiness challenge roundtrips over private stdin and binds installed release without deployment',()=>scenario(async c=>{
+ const module=path.resolve(__dirname,'../root-gateway'),nonce='a'.repeat(32),release='b'.repeat(40);
+ fs.writeFileSync(c.script,`const {handleGateway}=require(${JSON.stringify(module)});
+handleGateway({input:process.stdin,argv:[],uid:0,caller:{user:'nooxdeploy-ci',uid:'500',gid:'500'},admission:fn=>fn(),
+context:()=>({runtimeCommit:${JSON.stringify(release)},enabled:true}),account:()=>({name:'nooxdeploy-ci',uid:500,gid:500}),
+perform:()=>{throw Error('MUST_NOT_DEPLOY')}}).then(r=>console.log(JSON.stringify(r))).catch(()=>process.exit(9));`);
+ const r=await sendGatewayCheck(c.config,nonce,release,{execute:c.transport});assert.equal(r.uid,0);assert.equal(r.callerUid,500);assert.equal(r.enabled,true);
+ await assert.rejects(sendGatewayCheck(c.config,nonce,'c'.repeat(40),{execute:c.transport}),/RESULT_UNVERIFIED/);
 }));
 
 test('symlinked or hardlinked key and writable known_hosts are refused', () => scenario(async c => {

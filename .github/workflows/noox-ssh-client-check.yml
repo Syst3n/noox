@@ -1,0 +1,23 @@
+name: NOOX TEST - Verify staged SSH client identity
+on:
+  push:
+    branches: [codex/noox-test-ci-client-key]
+    paths:
+      - '.github/workflows/noox-ssh-client-check.yml'
+      - 'deploy/test/verify-ssh-client-key.sh'
+permissions:
+  contents: read
+jobs:
+  verify-client-identity:
+    if: github.repository == 'Syst3n/noox' && github.ref == 'refs/heads/codex/noox-test-ci-client-key'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Derive public fingerprint locally and match the owner's independent pin
+        env:
+          NOOX_TEST_CI_SSH_PRIVATE_KEY: ${{ secrets.NOOX_TEST_CI_SSH_PRIVATE_KEY }}
+          NOOX_TEST_CI_SSH_PUBLIC_FINGERPRINT: ${{ vars.NOOX_TEST_CI_SSH_PUBLIC_FINGERPRINT }}
+        run: /bin/bash deploy/test/verify-ssh-client-key.sh

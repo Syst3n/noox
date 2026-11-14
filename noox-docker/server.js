@@ -91,7 +91,11 @@ app.use((req, res, next) => {
 });
 app.use(express.json({ limit: '16kb' }));
 app.use((req, res, next) => {
-  if (req.method !== 'GET' && guard.blocked()) return res.status(503).json({ error: 'Atualização TEST em andamento.' });
+  if (req.method !== 'GET') {
+    const finish = guard.mutation();
+    if (!finish) return res.status(503).json({ error: 'Atualização TEST em andamento.' });
+    res.once('finish', finish); res.once('close', finish);
+  }
   next();
 });
 app.use(express.static(path.join(root, 'public')));
@@ -112,11 +116,16 @@ function probe(file) {
   });
 }
 function scheduleRestart() {
-  if (guard.blocked() || restarter || !state.desired || stopping) return;
-  restarter = setTimeout(() => { restarter = null; startStream().catch(e => { lastError = e.message; log(e.message); scheduleRestart(); }); }, 10000);
+  if (restarter || !state.desired || stopping) return;
+  restarter = setTimeout(() => {
+    restarter = null;
+    if (guard.blocked()) { scheduleRestart(); return; }
+    startStream().catch(e => { lastError = e.message; log(e.message); scheduleRestart(); });
+  }, guard.blocked() ? 500 : 10000);
 }
 async function startStream() {
-  if (child || !state.desired || stopping || !guard.begin()) return;
+  if (child || !state.desired || stopping) return;
+  if (!guard.begin()) { scheduleRestart(); return; }
   try {
   if (!selectedExists()) throw new Error('Selecione um MP4 válido antes de iniciar.');
   const activeVideoPath = selectedPath();
@@ -133,7 +142,7 @@ async function startStream() {
   if (meta.hasAudio && meta.audio.codec_name !== 'aac') {
     throw new Error('Áudio incompatível: prepare o MP4 com AAC antes do upload.');
   }
-  if (guard.blocked() || !state.desired || stopping) return;
+  if (guard.blocked() || !state.desired || stopping) { scheduleRestart(); return; }
   const modeAtStart = playbackMode();
   const args = [ '-hide_banner', '-loglevel', 'warning', '-progress', 'pipe:3', '-re' ];
   if (modeAtStart === 'loop') args.push('-stream_loop', '-1');

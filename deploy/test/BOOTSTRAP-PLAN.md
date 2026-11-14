@@ -86,3 +86,8 @@ As bibliotecas de entrada/transporte em [TRANSPORT.md](TRANSPORT.md) preservam
 todos os gates: parser e pipe testados não equivalem a sudo/SSH configurados.
 O helper separado de conta não faz parte do pacote de runtime: pode mostrar plan
 ou preparar uma identidade ainda sem acesso, sem selecionar versão ativa.
+
+A observação pública do host TEST:22 passou contra o pin independente do
+proprietário; isso não foi login. [SSH-CLIENT-KEY.md](SSH-CLIENT-KEY.md) prepara
+somente a geração de chave nova de cliente e seu cadastro dedicado no GitHub,
+mantendo conta/SSH/sudo/deploy inativos até a instalação restrita revisada.

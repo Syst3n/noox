@@ -35,11 +35,15 @@ health, restauração dos dados ou execução do novo adaptador de metadados.
   applicationDataChanges e legacyAccountChanges foram false. Arquivos de recusa
   e sudoers.inactive ficaram somente no staging privado.
 - Porta configurada do SSH reportada pelo proprietário: 22. Endereço externo e
-  fingerprint público do servidor ainda não foram validados para o transporte.
+  chave anunciada foram depois conferidos no probe público do domínio TEST.
 - Fingerprint público do host SSH fornecido pelo proprietário a partir da chave
   pública local da VPS: `SHA256:HLDg33r6E1RTotvaAM8Z7DfNQVy3AhaCvqNeSdH8kUk`
   (ED25519, 256 bits). Esse pin independente é anterior ao probe do domínio TEST;
   não é prova de conectividade ou login. Nenhuma chave privada foi recebida.
+- Probe público do GitHub passou no run `43144396177`, commit
+  `9be52883a8af194ec2a52bfc266f8a8558f22aad`: o domínio TEST:22 anunciou chave
+  correspondente ao pin do proprietário. ZIP/inventário do artifact e fingerprint
+  por ssh-keygen foram conferidos. authentication not-attempted e deployment disabled.
 
 ## Revisão seguinte: autenticação do runtime
 
@@ -80,3 +84,13 @@ ativo auditado e permissões exatas permanecem pendentes.
 [SSH-HOST.md](SSH-HOST.md) prepara uma observação pública sem login. A primeira migração do TEST legado ainda exige
 janela sem live, snapshot dos dados e restauração comprovada. Manter o MAIN,
 dados/UID/GID existentes e backups originais preservados.
+
+O proprietário executou o helper de [SSH-CLIENT-KEY.md](SSH-CLIENT-KEY.md) do
+commit `463ad95eb401484d61b1fd975c61caa5f4ca6094` após conferir seu checksum.
+O check passou e o apply retornou NOOX_TEST_CI_SSH_KEY_STAGED. Fingerprint
+público independente do cliente novo:
+`SHA256:FRDGhvxFkpls4LUyzQ4Q82ujDBDm2mgLY4iy4THWY0M`.
+O resultado confirmou SSH disabled, sudo denied e deployment disabled. A privada
+foi enviada por stdin ao Secret dedicado; Codex recebeu somente esse resultado
+público. O helper não instala chave ou permissão de acesso. Não repetir a geração.
+O próximo ensaio deriva a pública do Secret dentro do CI, sem conexão à VPS.

@@ -1,17 +1,17 @@
 'use strict';
 const fs=require('node:fs');
 const {adapter}=require('./transaction-sandbox');
-const {deploy,recover}=require('../executor');
 (async()=>{
  const cfg=JSON.parse(fs.readFileSync(process.argv[2],'utf8')),io=adapter(cfg);
+ const {deploy,recover}=require(cfg.executorVersion===2?'../executor-v2':'../executor');
  let failed=false;
  async function point(name) {
   if(cfg.pause===name){process.send?.({event:'paused',point:name});await new Promise(()=>{});}
  }
- for(const key of ['stop','rename','create','start','health','save']) {
+ for(const key of ['stop','rename','create','start','health','save',...(cfg.executorVersion===2?['drain']:[])]) {
   const original=io[key];
   io[key]=async function(...args) {
-   const stage=key==='save'?'save:'+args[0].phase:key;
+   const stage=key==='save'?'save:'+args[0].phase:key==='drain'?'drain:'+args[0]:key;
    if(!failed&&cfg.fail===stage){failed=true;throw Error('INJECTED_'+stage);}
    if(cfg.fail==='rollback'&&key==='health'&&args[0]!==cfg.previous)throw Error('INJECTED_HEALTH');
    if(cfg.fail==='rollback'&&key==='start'&&args[0]===cfg.previous)throw Error('INJECTED_ROLLBACK');
