@@ -57,3 +57,12 @@ cache local para a troca posterior. TEST, backup original, SSH/sudo, dados ativo
 MAIN e porta 3000 são preservados; implantação automática continua desabilitada.
 O ensaio não testa escrita nos dados nem equivale à troca supervisionada: esta
 continua exigindo verificação atual de atividade e procedimento de recuperação.
+
+## Fonte fixada
+
+`bootstrap-image-rehearsal.sh --apply` confere os hashes dos 11 arquivos do commit
+`b2d8dfa06f46c3fa056721f3df5e2ad2663ce235`, retém a fonte privada em
+`tools/image-rehearsal-<commit>` e executa plan antes de apply. Usa Node 22 privado
+e Python 3 já disponíveis; não instala pacotes. Código retido divergente é
+preservado e rejeitado. Reutilizar a fonte não dispensa o perfil de bootstrap:
+a assinatura e o HEAD/run são conferidos de novo a cada execução.
