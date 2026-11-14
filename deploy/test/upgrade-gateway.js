@@ -8,9 +8,9 @@ const PREVIOUS_FILES={"account-policy.js": "8522b255c33fe9a2843139cc212d9ac4fe56
 const fail=code=>{throw Error(code)};
 function exists(p){try{fs.lstatSync(p);return true}catch(e){if(e.code==='ENOENT')return false;throw e}}
 function directory(p,owner,mode){const s=fs.lstatSync(p);if(!s.isDirectory()||s.uid!==owner||(s.mode&0o022)||fs.realpathSync(p)!==p||
- (mode!==undefined&&(s.mode&0o777)!==mode))fail('GATEWAY_UPGRADE_UNSAFE_PATH')}
+ (mode!==undefined&&(s.mode&0o777)!==mode))throw Object.assign(Error('GATEWAY_UPGRADE_UNSAFE_PATH'),{upgradePath:{kind:'directory',name:path.basename(p),uid:s.uid,expectedOwner:owner,mode:(s.mode&0o777).toString(8),expectedMode:mode?.toString(8)}})}
 function read(p,owner,mode=0o600,max=262144){if(fs.realpathSync(p)!==p)fail('GATEWAY_UPGRADE_UNSAFE_PATH');const fd=fs.openSync(p,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
- try{const s=fs.fstatSync(fd);if(!s.isFile()||s.uid!==owner||s.nlink!==1||(s.mode&0o777)!==mode||s.size>max)fail('GATEWAY_UPGRADE_UNSAFE_PATH');return fs.readFileSync(fd)}finally{fs.closeSync(fd)}}
+ try{const s=fs.fstatSync(fd);if(!s.isFile()||s.uid!==owner||s.nlink!==1||(s.mode&0o777)!==mode||s.size>max)throw Object.assign(Error('GATEWAY_UPGRADE_UNSAFE_PATH'),{upgradePath:{kind:'file',name:path.basename(p),uid:s.uid,expectedOwner:owner,mode:(s.mode&0o777).toString(8),expectedMode:mode.toString(8),links:s.nlink}});return fs.readFileSync(fd)}finally{fs.closeSync(fd)}}
 function sync(p){const fd=fs.openSync(p,fs.constants.O_RDONLY|fs.constants.O_DIRECTORY|fs.constants.O_NOFOLLOW);try{fs.fsyncSync(fd)}finally{fs.closeSync(fd)}}
 function write(p,bytes,owner,replace=false){if(exists(p)){if(!replace){if(!read(p,owner).equals(bytes))fail('GATEWAY_UPGRADE_ARCHIVE_CHANGED');return}read(p,owner)}
  const temporary=path.join(path.dirname(p),'.gateway-upgrade-'+crypto.randomBytes(16).toString('hex'));
