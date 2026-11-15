@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>NOOX v2.1 | Stream Control</title>
+<title>NOOX v2.2 | Stream Control</title>
 <style>
 :root{font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;color:#eaf1ff;background:#0b1120;color-scheme:dark}
 *{box-sizing:border-box}body{margin:0}button,input{font:inherit}button{cursor:pointer}button:disabled{opacity:.42;cursor:not-allowed}a{color:inherit}
@@ -36,14 +36,14 @@ progress{width:100%;accent-color:#72a6ff}pre{font-size:12px;color:#b6c9dd;white-
 </style>
 </head><body>
 <div class="app">
-<aside class="sidebar"><div class="logo">NOOX <small>v2.1</small></div>
+<aside class="sidebar"><div class="logo">NOOX <small>v2.2</small></div>
 <nav class="nav" aria-label="Menu principal">
 <button class="active" data-page="dashboard">▦ Dashboard</button>
 <button data-page="transmission">◉ Transmissão</button>
 <button data-page="videos">▣ Biblioteca de vídeos</button>
 <button data-page="settings">⚙ Configurações</button>
 <button data-page="logs">☷ Logs e eventos</button>
-</nav><div class="sidefoot">● NOOX Stream Control<br>Transmissão contínua • Twitch 24/7</div></aside>
+</nav><div class="sidefoot">● NOOX Stream Control<br>Twitch + YouTube • Controles independentes</div></aside>
 <main class="main">
 <header><div><div class="eyebrow">CENTRAL DE TRANSMISSÃO</div><h1 id="pageTitle">Dashboard</h1><div class="sub" id="pageSubtitle">Visão geral do serviço e da transmissão.</div></div><div class="status" id="status">Verificando...</div></header>
 <div id="message" role="status" class="alert"></div>
@@ -51,14 +51,18 @@ progress{width:100%;accent-color:#72a6ff}pre{font-size:12px;color:#b6c9dd;white-
 <div class="stats">
 <div class="card"><div class="stat-label">CPU do contêiner</div><div class="stat-value" id="cpu">—</div><div class="stat-note">Amostragem cgroup</div></div>
 <div class="card"><div class="stat-label">Memória RAM</div><div class="stat-value" id="ram">—</div><div class="stat-note" id="ramLimit">Uso atual</div></div>
-<div class="card"><div class="stat-label">Bitrate da live</div><div class="stat-value" id="bitrate">—</div><div class="stat-note">Saída do FFmpeg</div></div>
-<div class="card"><div class="stat-label">Tempo ao vivo</div><div class="stat-value" id="uptime">00:00:00</div><div class="stat-note">Sessão atual</div></div>
+<div class="card"><div class="stat-label">Bitrate total</div><div class="stat-value" id="bitrate">—</div><div class="stat-note">Soma das saídas ativas</div></div>
+<div class="card"><div class="stat-label">Tempo ao vivo</div><div class="stat-value" id="uptime">00:00:00</div><div class="stat-note">Desde a primeira saída ativa</div></div>
 </div>
 <div class="cols">
-<div class="stack"><div class="card"><h2>Prévia da transmissão</h2><div class="preview"><div><div class="big">▶</div><b>NOOX STREAM</b><small>A prévia real da Twitch requer integração específica.<br>Consulte o painel da Twitch para ver o sinal recebido.</small></div></div><div class="actions"><button class="secondary" id="openTwitch">Abrir Twitch Dashboard</button><button class="primary" data-go="transmission">Gerenciar transmissão</button></div></div><div class="card"><h2>Eventos recentes</h2><pre id="dashboardLogs">Sem eventos.</pre><button class="secondary" data-go="logs">Ver logs completos</button></div></div>
-<div class="stack"><div class="card"><h2>Vídeo selecionado</h2><p id="selectedSummary" class="muted">Verificando biblioteca...</p><button class="secondary" data-go="videos">Gerenciar vídeos</button></div><div class="card"><h2>Estado do sistema</h2><p class="muted" id="systemState">Aguardando status...</p><p class="config-note">As métricas do FFmpeg não confirmam que o sinal foi recebido pela Twitch.</p></div></div></div>
+<div class="stack"><div class="card"><h2>Prévia da transmissão</h2><div class="preview"><div><div class="big">▶</div><b>NOOX STREAM</b><small>Confira a recepção do sinal nos painéis<br>da Twitch e do YouTube.</small></div></div><div class="actions"><button class="secondary" id="openTwitch">Abrir Twitch Dashboard</button><button class="secondary" id="openYouTube">Abrir YouTube Studio</button><button class="primary" data-go="transmission">Gerenciar transmissões</button></div></div><div class="card"><h2>Eventos recentes</h2><pre id="dashboardLogs">Sem eventos.</pre><button class="secondary" data-go="logs">Ver logs completos</button></div></div>
+<div class="stack"><div class="card"><h2>Vídeo selecionado</h2><p id="selectedSummary" class="muted">Verificando biblioteca...</p><button class="secondary" data-go="videos">Gerenciar vídeos</button></div><div class="card"><h2>Estado do sistema</h2><p class="muted" id="systemState">Aguardando status...</p><p class="config-note">As métricas locais não confirmam a recepção do sinal nas plataformas.</p></div></div></div>
 </section>
-<section class="page" data-panel="transmission" hidden><div class="cols"><div class="card"><h2>Controle da live</h2><p class="muted">Arquivo MP4 selecionado, H.264 até 1080p60. Escolha se o vídeo deve repetir ou encerrar a live.</p><p id="transmissionVideo" class="video-name">Nenhum vídeo selecionado</p><div class="actions"><button id="start" class="primary">▶ Iniciar live</button><button id="stop" class="danger">■ Parar live</button></div><p class="config-note">Trocar o vídeo requer parar a transmissão; isso evita cortes não intencionais.</p>
+<section class="page" data-panel="transmission" hidden><div class="cols"><div class="card"><h2>Controle da live</h2><p class="muted">Arquivo MP4 selecionado, H.264 até 1080p60. Escolha se o vídeo deve repetir ou encerrar a live.</p><p id="transmissionVideo" class="video-name">Nenhum vídeo selecionado</p><p class="config-note">As duas plataformas usam o vídeo selecionado. Cada uma começa o arquivo do início, no momento em que você clicar em iniciar. Para trocar o vídeo, pare ambas.</p>
+<div class="stack">
+<div class="card"><h2>Twitch</h2><p id="twitchStatus" role="status" class="muted">Verificando...</p><div class="actions"><button id="start" class="primary">▶ Iniciar Twitch</button><button id="stop" class="danger">■ Parar Twitch</button></div><p id="twitchError" class="config-note"></p></div>
+<div class="card"><h2>YouTube</h2><p id="youtubeStatus" role="status" class="muted">Verificando...</p><div class="actions"><button id="youtubeStart" class="primary">▶ Iniciar YouTube</button><button id="youtubeStop" class="danger">■ Parar YouTube</button></div><p id="youtubeError" class="config-note"></p></div>
+</div><p class="config-note">Parar uma plataforma mantém a outra transmitindo. O envio para as duas aumenta o consumo de banda.</p>
 <hr style="border:0;border-top:1px solid #293954;margin:22px 0">
 <h2>Quando o vídeo terminar</h2>
 <form id="playbackForm"><label for="playbackMode" class="muted">Modo de reprodução</label>
@@ -66,17 +70,18 @@ progress{width:100%;accent-color:#72a6ff}pre{font-size:12px;color:#b6c9dd;white-
 <option value="loop">↻ Reproduzir em loop</option>
 <option value="finish">■ Finalizar live ao terminar</option>
 </select>
-<p class="config-note" id="playbackHint">A escolha fica salva no servidor. Se a live estiver ativa, o novo modo valerá na próxima inicialização.</p>
+<p class="config-note" id="playbackHint">A escolha fica salva no servidor. Cada transmissão aplica o modo na sua próxima inicialização.</p>
 <button class="primary" type="submit" id="playbackSave">Salvar modo de reprodução</button></form>
-</div><div class="card"><h2>Acesso Twitch</h2><button class="secondary" id="openTwitch2">Abrir Twitch Dashboard</button><p class="muted">Verifique o estado real da transmissão na plataforma.</p></div></div></section>
+</div><div class="card"><h2>Painéis das plataformas</h2><div class="actions"><button class="secondary" id="openTwitch2">Abrir Twitch Dashboard</button><button class="secondary" id="openYouTube2">Abrir YouTube Studio</button></div><p class="muted">Confirme a recepção em cada plataforma. No YouTube Studio, prepare uma transmissão por codificador; se o início automático estiver desativado, clique também em Transmitir ao vivo no Studio.</p></div></div></section>
 <section class="page" data-panel="videos" hidden><div class="stack"><div class="card"><h2>Enviar novo MP4</h2><p class="muted">Os arquivos ficam armazenados na biblioteca. O vídeo em uso não é sobrescrito durante o upload.</p><form id="upload"><input type="file" name="video" accept=".mp4,video/mp4" required><div class="actions"><button class="primary" id="uploadBtn" type="submit">Enviar vídeo</button></div><progress id="progress" value="0" max="100" hidden></progress></form></div><div class="card"><h2>Biblioteca de vídeos</h2><p class="muted">Selecione o MP4 antes de iniciar a live. Vídeos não selecionados podem ser excluídos durante a live. O vídeo selecionado e o original permanecem protegidos.</p><div id="library" class="library">Carregando...</div></div></div></section>
-<section class="page" data-panel="settings" hidden><div class="card"><h2>Chave de transmissão Twitch</h2><p class="muted">A chave é armazenada no servidor e nunca devolvida ao navegador. Para alterá-la, pare a live.</p><form id="keyForm"><label for="key">Stream Key</label><input id="key" type="password" placeholder="live_..." autocomplete="off"><div class="actions"><button id="keyBtn" class="primary">Salvar chave</button></div></form><p id="keyInfo" class="muted">Verificando...</p></div></section>
+<section class="page" data-panel="settings" hidden><div class="stack"><div class="card"><h2>Chave de transmissão Twitch</h2><p class="muted">A chave é armazenada no servidor e nunca devolvida ao navegador. Para alterá-la, pare somente a Twitch.</p><form id="keyForm"><label for="key">Stream Key</label><input id="key" type="password" placeholder="live_..." autocomplete="off"><div class="actions"><button id="keyBtn" class="primary">Salvar chave</button></div></form><p id="keyInfo" class="muted">Verificando...</p></div>
+<div class="card"><h2>Chave de transmissão YouTube</h2><p class="muted">No YouTube Studio, vá em Criar → Transmitir ao vivo → Transmissão por codificador e copie a chave. Cole somente a chave, sem o endereço do servidor. Ela fica protegida no servidor e não é devolvida ao navegador. Para alterá-la, pare somente o YouTube.</p><form id="youtubeKeyForm"><label for="youtubeKey">Stream Key YouTube</label><input id="youtubeKey" type="password" autocomplete="off" placeholder="Chave do YouTube Studio"><div class="actions"><button id="youtubeKeyBtn" class="primary">Salvar chave YouTube</button></div></form><p id="youtubeKeyInfo" class="muted">Verificando...</p></div></div></section>
 <section class="page" data-panel="logs" hidden><div class="card"><h2>Logs e eventos</h2><pre id="logs">Sem eventos.</pre></div></section>
 </main></div>
 <script>
 'use strict';
 const $=id=>document.getElementById(id);
-const pages={dashboard:['Dashboard','Visão geral do serviço e da transmissão.'],transmission:['Transmissão','Controle da transmissão para Twitch.'],videos:['Biblioteca de vídeos','Envie, selecione e gerencie seus arquivos MP4.'],settings:['Configurações','Gerenciamento seguro da chave da Twitch.'],logs:['Logs e eventos','Histórico recente do processo de transmissão.']};
+const pages={dashboard:['Dashboard','Visão geral do serviço e da transmissão.'],transmission:['Transmissão','Controle independente da Twitch e do YouTube.'],videos:['Biblioteca de vídeos','Envie, selecione e gerencie seus arquivos MP4.'],settings:['Configurações','Chaves de transmissão da Twitch e do YouTube.'],logs:['Logs e eventos','Histórico recente do processo de transmissão.']};
 let busy=false, currentStatus=null, libraryState=null;
 function navigate(page){if(!pages[page])page='dashboard';document.querySelectorAll('[data-panel]').forEach(el=>el.hidden=el.dataset.panel!==page);document.querySelectorAll('[data-page]').forEach(el=>{el.classList.toggle('active',el.dataset.page===page);el.setAttribute('aria-current',el.dataset.page===page?'page':'false')});$('pageTitle').textContent=pages[page][0];$('pageSubtitle').textContent=pages[page][1];if(location.hash!=='#'+page)history.replaceState(null,'','#'+page);}
 document.querySelectorAll('[data-page]').forEach(el=>el.addEventListener('click',()=>navigate(el.dataset.page)));
@@ -108,16 +113,22 @@ try{
 const [s,v]=await Promise.all([api('status'),api('videos')]);currentStatus=s;libraryState=v;
 if(document.activeElement!==$('playbackMode')&&!busy)$('playbackMode').value=s.playbackMode||'loop';
 $('playbackSave').disabled=busy;
-$('status').textContent=s.running?'● Transmitindo':s.desired?'◌ Reconectando':'○ Parado';$('status').className='status'+(s.running?' live':'');
+const active=Object.values(s.destinations).filter(d=>d.running).length;
+$('status').textContent=active?'● '+active+' plataforma(s) enviando':s.desired?'◌ Reconectando':'○ Parado';$('status').className='status'+(s.running?' live':'');
 const selected=(v.videos||[]).find(x=>x.selected);const name=selected?.name||'Nenhum MP4 selecionado';
 $('selectedSummary').textContent=selected?name+' • '+size(selected.size):'Nenhum MP4 disponível';
 $('transmissionVideo').textContent=name;
-$('systemState').textContent=s.running?'FFmpeg transmitindo.':s.desired?'Reconexão desejada.':'Transmissão parada.';
-$('start').disabled=busy||s.desired||!s.hasVideo||!s.hasKey;
-$('stop').disabled=busy||!s.desired;
+$('systemState').textContent=s.draining?'Atualização TEST em andamento.':s.running?active+' saída(s) de vídeo ativa(s).':s.desired?'Reconexão desejada.':'Transmissões paradas.';
+for(const [id,start,stop,keyBtn,info] of [['twitch','start','stop','keyBtn','keyInfo'],['youtube','youtubeStart','youtubeStop','youtubeKeyBtn','youtubeKeyInfo']]){
+const d=s.destinations[id];
+$(start).disabled=busy||s.draining||d.desired||d.running||d.stopping||!s.hasVideo||!d.hasKey;
+$(stop).disabled=busy||s.draining||(!d.desired&&!d.running);
+$(keyBtn).disabled=busy||s.draining||d.desired||d.running||d.starting||d.stopping;
+$(info).textContent=d.hasKey?'✓ Chave configurada':'Chave não configurada';
+$(id+'Status').textContent=d.stopping?'Encerrando…':d.starting?'Iniciando…':d.running?'● Enviando sinal':d.desired?'◌ Aguardando / reconectando':'○ Parado';
+$(id+'Error').textContent=d.lastError||'';
+}
 $('uploadBtn').disabled=busy||s.uploading;
-$('keyBtn').disabled=busy||s.desired||s.running;
-$('keyInfo').textContent=s.hasKey?'✓ Chave configurada':'Chave não configurada';
 $('logs').textContent=(s.logs||[]).join('\n')||'Sem eventos';
 $('dashboardLogs').textContent=(s.logs||[]).slice(-8).join('\n')||'Sem eventos';
 if(s.lastError)showMessage(s.lastError);renderVideos();
@@ -126,15 +137,19 @@ if(s.lastError)showMessage(s.lastError);renderVideos();
 async function refreshMetrics(){
 try{const m=await api('metrics');$('cpu').textContent=m.cpuPercent==null?'—':m.cpuPercent.toFixed(1)+'%';$('ram').textContent=size(m.memoryUsedBytes);$('ramLimit').textContent=m.memoryLimitBytes?'Limite '+size(m.memoryLimitBytes):'Uso do contêiner';$('bitrate').textContent=m.stream?.bitrateKbps==null?'—':m.stream.bitrateKbps.toFixed(0)+' kb/s';$('uptime').textContent=clock(m.liveSeconds)}catch{}
 }
-$('start').onclick=()=>action(()=>api('start',{method:'POST'}));
-$('stop').onclick=()=>action(()=>api('stop',{method:'POST'}));
+$('start').onclick=()=>action(()=>api('destinations/twitch/start',{method:'POST'}));
+$('stop').onclick=()=>action(()=>api('destinations/twitch/stop',{method:'POST'}));
+$('youtubeStart').onclick=()=>action(()=>api('destinations/youtube/start',{method:'POST'}));
+$('youtubeStop').onclick=()=>action(()=>api('destinations/youtube/stop',{method:'POST'}));
 $('playbackForm').onsubmit=e=>{e.preventDefault();const mode=$('playbackMode').value;
   action(async()=>{const result=await api('playback-mode',{method:'POST',...json,body:JSON.stringify({mode})});
     $('playbackHint').textContent=result.appliesOnNextStart?'Modo salvo. Será aplicado na próxima inicialização da live.':'Modo salvo. Será aplicado quando a live iniciar.';
   });
 };
+for(const id of ['openYouTube','openYouTube2'])$(id).onclick=()=>window.open('https://studio.youtube.com/','_blank','noopener,noreferrer');
 for(const id of ['openTwitch','openTwitch2'])$(id).onclick=()=>window.open('https://dashboard.twitch.tv/','_blank','noopener,noreferrer');
 $('keyForm').onsubmit=e=>{e.preventDefault();action(async()=>{await api('key',{method:'POST',...json,body:JSON.stringify({streamKey:$('key').value.trim()})});$('key').value=''})};
+$('youtubeKeyForm').onsubmit=e=>{e.preventDefault();action(async()=>{await api('destinations/youtube/key',{method:'POST',...json,body:JSON.stringify({streamKey:$('youtubeKey').value.trim()})});$('youtubeKey').value=''})};
 $('upload').onsubmit=e=>{e.preventDefault();const file=e.target.video.files[0];if(!file)return;busy=true;$('progress').hidden=false;$('progress').value=0;showMessage('Enviando MP4...');const xhr=new XMLHttpRequest();xhr.open('POST','/api/upload');xhr.upload.onprogress=v=>{if(v.lengthComputable)$('progress').value=Math.round(100*v.loaded/v.total)};xhr.onload=()=>{busy=false;let j={};try{j=JSON.parse(xhr.responseText)}catch{}showMessage(xhr.status===200?'MP4 adicionado à biblioteca.':j.error||'Falha no upload.');$('progress').hidden=true;refresh()};xhr.onerror=()=>{busy=false;showMessage('Erro de rede no upload.');$('progress').hidden=true;refresh()};const form=new FormData();form.append('video',file);xhr.send(form)};
 navigate(location.hash.slice(1));refresh();refreshMetrics();setInterval(()=>{refresh();refreshMetrics()},5000);
 </script>
