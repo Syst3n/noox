@@ -58,6 +58,22 @@ const storedVideos = () => [
     .map(v => ({ id: v.id, name: v.name, size: fs.statSync(path.join(libraryDir, v.id + '.mp4')).size, legacy: false }))
 ];
 function playbackMode() { return state.playbackMode === 'finish' ? 'finish' : 'loop'; }
+function normalizeTwitchChannel(value) {
+  if (typeof value !== 'string' || value.length > 256) return null;
+  const input = value.trim().toLowerCase();
+  if (!input) return '';
+  if (/^[a-z0-9_]{1,25}$/.test(input)) return input;
+  try {
+    const url = new URL(input.includes('://') ? input : 'https://' + input);
+    if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.port ||
+        !['twitch.tv', 'www.twitch.tv', 'm.twitch.tv'].includes(url.hostname)) return null;
+    const parts = url.pathname.split('/').filter(Boolean);
+    return parts.length === 1 && /^[a-z0-9_]{1,25}$/.test(parts[0]) ? parts[0] : null;
+  } catch { return null; }
+}
+function twitchPreviewChannel() {
+  return Object.hasOwn(state, 'twitchPreviewChannel') ? normalizeTwitchChannel(state.twitchPreviewChannel) || '' : 'syst3nfps';
+}
 function selectedId() { return state.selectedVideoId || 'legacy'; }
 function selectedPath() {
   const id = selectedId();
@@ -296,7 +312,23 @@ app.get('/api/status', (req, res) => {
     playbackMode: playbackMode(), running: active.length > 0, desired: state.desired,
     hasVideo: selectedExists(), hasKey: hasKey('twitch'), startedAt: active.length ? Math.min(...active.map(s => s.startedAt)) : null,
     uploading, lastError: Object.values(destinations).map(s => s.lastError).filter(Boolean).join(' • '),
-    destinations, logs: logLines.slice(-15) });
+    destinations, twitchPreviewChannel: twitchPreviewChannel(), logs: logLines.slice(-15) });
+});
+app.post('/api/twitch-preview', async (req, res, next) => {
+  const channel = normalizeTwitchChannel(req.body?.channel);
+  if (channel === null) return res.status(400).json({ error: 'Informe o login ou link público do canal Twitch, sem a chave de transmissão.' });
+  const release = guard.mutation();
+  if (!release) return res.status(503).json({ error: 'Atualização TEST em andamento.' });
+  const previous = state.twitchPreviewChannel;
+  const existed = Object.hasOwn(state, 'twitchPreviewChannel');
+  try {
+    state.twitchPreviewChannel = channel;
+    await saveJson(statePath, state);
+    res.json({ ok: true, channel });
+  } catch (e) {
+    if (existed) state.twitchPreviewChannel = previous; else delete state.twitchPreviewChannel;
+    next(e);
+  } finally { release(); }
 });
 app.post('/api/playback-mode', async (req, res, next) => {
   try {
