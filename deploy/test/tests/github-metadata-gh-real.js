@@ -4,6 +4,7 @@ const {test}=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
 const {execFile}=require('node:child_process');
 const {metadataCommand,GH_BINARY,CONFIG_NAME}=require('../github-metadata');
+const {dockerClient}=require('../docker-client');
 const PIN='b768184570b12536be4ac1528893f6340d1c6a7b40b56ad45bca9cd0e87ad34d';
 const DUMMY='ghs_DisposableNoNetworkRegressionToken';
 async function scenario(fn){const vendor=process.env.NOOX_GH_REAL_BINARY;
@@ -41,4 +42,14 @@ test('pinned CLI performs both real read-only GitHub GETs with the job token and
  const head=await read(GH_BINARY,['api','repos/Syst3n/noox/branches/test']);assert.match(head.commit.sha,/^[a-f0-9]{40}$/);
  const run=await read(GH_BINARY,['api','repos/Syst3n/noox/actions/runs/'+runId]);assert.equal(String(run.id),runId);assert.equal(run.repository.full_name,'Syst3n/noox');
  assert.equal(new Set(calls).size,2);for(const p of calls)assert(!fs.existsSync(p));assert.deepEqual(fs.readdirSync(cfg.base+'/'+CONFIG_NAME),[]);
+}));
+test('read-only job token pulls and verifies an existing immutable TEST image using a private Docker config',{
+ skip:!process.env.NOOX_TEST_METADATA_TOKEN
+},()=>scenario(async cfg=>{
+ const token=process.env.NOOX_TEST_METADATA_TOKEN,image='ghcr.io/syst3n/noox-test@sha256:0e0315e9ad307ca2342684d7303dc1a98989fa6ba9ba2a2e96d0f3024ffcc014';
+ const empty=cfg.base+'/docker-runtime-empty';fs.mkdirSync(empty,{mode:0o700});fs.chmodSync(empty,0o700);
+ const run=dockerClient({token,base:cfg.base,owner:cfg.owner});await run(['image','pull',image]);
+ const rows=JSON.parse(await run(['image','inspect',image]));assert.equal(rows.length,1);assert(rows[0].RepoDigests.includes(image));
+ assert.equal(rows[0].Os,'linux');assert.equal(rows[0].Architecture,'amd64');assert.equal(rows[0].Config.Labels['org.opencontainers.image.revision'],'08e0ade93cd8d56bedf1b6b906db64ae0cbdeea1');
+ assert.equal(fs.readdirSync(cfg.base+'/tools').some(n=>n.startsWith('.registry-read-')),false);assert.deepEqual(fs.readdirSync(empty),[]);
 }));

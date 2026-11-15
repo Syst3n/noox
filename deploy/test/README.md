@@ -8,7 +8,9 @@ UID root/chamador 500 e o runtime `879fd7f86d3524dca13c0701fcda3f057ba73720`:
 A primeira tentativa automática parou antes de acessar a VPS porque o token
 real do GitHub excedeu o limite histórico do cliente. A correção e a atualização
 do runtime estão em [TOKEN-COMPATIBILITY.md](TOKEN-COMPATIBILITY.md); o deploy
-de ponta a ponta ainda precisa ser comprovado. MAIN não faz parte deste fluxo.
+de ponta a ponta ainda precisa ser comprovado. A causa seguinte foi reproduzida
+no cache automático do gh: consulte [GH-STATE-ISOLATION.md](GH-STATE-ISOLATION.md)
+para a correção e a fonte alvo; a versão instalada confirmada é 39d57b4. MAIN não faz parte deste fluxo.
 
 ## Fluxo cotidiano
 
