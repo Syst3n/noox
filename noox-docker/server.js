@@ -21,7 +21,12 @@ const password = process.env.NOOX_PASSWORD;
 if (!password || password.length < 16) { console.error('Defina NOOX_PASSWORD com pelo menos 16 caracteres.'); process.exit(1); }
 fs.mkdirSync(data, { recursive: true, mode: 0o700 });
 fs.mkdirSync(libraryDir, { recursive: true, mode: 0o700 });
-const readJson = (file, fallback) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; } };
+const readJson = (file, fallback) => {
+  try {
+    const value = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : fallback;
+  } catch { return fallback; }
+};
 const state = readJson(statePath, { desired: false });
 const secrets = readJson(secretsPath, { streamKey: '' });
 // Keep the legacy desired flag as an aggregate for the installed TEST executor.
@@ -52,11 +57,17 @@ const library = readJson(libraryPath, { videos: [] });
 if (!Array.isArray(library.videos)) library.videos = [];
 // Compatibilidade: instalações antigas guardam o único MP4 em data/video.mp4.
 const safeId = id => typeof id === 'string' && /^[a-f0-9-]{36}$/.test(id);
-const storedVideos = () => [
-  ...(fs.existsSync(videoPath) ? [{ id: 'legacy', name: 'video.mp4', size: fs.statSync(videoPath).size, legacy: true }] : []),
-  ...library.videos.filter(v => safeId(v.id) && fs.existsSync(path.join(libraryDir, v.id + '.mp4')))
-    .map(v => ({ id: v.id, name: v.name, size: fs.statSync(path.join(libraryDir, v.id + '.mp4')).size, legacy: false }))
-];
+const fileSize = file => { try { const info = fs.statSync(file); return info.isFile() ? info.size : null; } catch { return null; } };
+const storedVideos = () => {
+  const videos = [], legacySize = fileSize(videoPath);
+  if (legacySize !== null) videos.push({ id: 'legacy', name: 'video.mp4', size: legacySize, legacy: true });
+  for (const entry of library.videos) {
+    if (!entry || !safeId(entry.id)) continue;
+    const size = fileSize(path.join(libraryDir, entry.id + '.mp4'));
+    if (size !== null) videos.push({ id: entry.id, name: typeof entry.name === 'string' ? entry.name : entry.id + '.mp4', size, legacy: false });
+  }
+  return videos;
+};
 function playbackMode() { return state.playbackMode === 'finish' ? 'finish' : 'loop'; }
 function normalizeTwitchChannel(value) {
   if (typeof value !== 'string' || value.length > 256) return null;
@@ -78,16 +89,18 @@ function selectedId() { return state.selectedVideoId || 'legacy'; }
 function selectedPath() {
   const id = selectedId();
   if (id === 'legacy') return videoPath;
-  if (!safeId(id) || !library.videos.some(v => v.id === id)) return null;
+  if (!safeId(id) || !library.videos.some(v => v && v.id === id)) return null;
   return path.join(libraryDir, id + '.mp4');
 }
-function selectedExists() { const p = selectedPath(); return !!p && fs.existsSync(p); }
+function selectedExists() { const p = selectedPath(); return !!p && fileSize(p) !== null; }
 let stopping = false;
 let uploading = false;
+let libraryUpdating = false;
+let settingsUpdating = false;
 let logLines = [];
 const bootAt = Date.now();
 // Retain old keys in the redactor while late stderr from a stopped process drains.
-const secretRedactions = new Set(Object.values(platforms).map(p => secrets[p.key]).filter(Boolean));
+const secretRedactions = new Set(Object.values(platforms).map(p => secrets[p.key]).filter(key => typeof key === 'string' && key.length > 0));
 const log = (text) => {
   let sanitized = String(text);
   for (const key of secretRedactions) sanitized = sanitized.replaceAll(key, '[CHAVE_OCULTA]');
@@ -214,7 +227,8 @@ app.use((req, res, next) => {
   let authenticated = !!validSession;
   req.accessRole = validSession ? session.role : null;
   const auth = req.get('authorization') || '';
-  if (!authenticated && auth.startsWith('Basic ')) {
+  // Browsers use revocable cookies; cached Basic credentials must not undo logout.
+  if (!authenticated && !req.get('sec-fetch-site') && auth.startsWith('Basic ')) {
     try {
       const raw = Buffer.from(auth.slice(6), 'base64').toString('utf8'), colon = raw.indexOf(':');
       authenticated = colon >= 0 && credentialsMatch(raw.slice(0, colon), raw.slice(colon + 1));
@@ -432,7 +446,7 @@ app.get('/api/metrics', (req, res) => {
     memoryLimitBytes: limit && limit !== 'max' && Number.isFinite(Number(limit)) ? Number(limit) : null,
     serviceUptimeSeconds: Math.floor((Date.now() - bootAt) / 1000),
     liveSeconds: firstStart ? Math.floor((Date.now() - firstStart) / 1000) : 0,
-    videoBytes: selectedExists() ? fs.statSync(selectedPath()).size : null,
+    videoBytes: selectedPath() ? fileSize(selectedPath()) : null,
     stream: live.length ? { bitrateKbps: bitrate.every(n => n !== null) ? bitrate.reduce((a, b) => a + b, 0) : null } : null,
     destinations: Object.fromEntries(Object.keys(platforms).map(id => [id, {
       liveSeconds: destinationStatus(id).running ? Math.floor((Date.now() - streams[id].startedAt) / 1000) : 0,
@@ -451,10 +465,12 @@ app.get('/api/status', (req, res) => {
     destinations, readOnly: req.accessRole === 'viewer', twitchPreviewChannel: twitchPreviewChannel(), logs: logLines.slice(-15) });
 });
 app.post('/api/twitch-preview', async (req, res, next) => {
+  if (settingsUpdating) return res.status(409).json({ error: 'Aguarde a configuração em andamento.' });
   const channel = normalizeTwitchChannel(req.body?.channel);
   if (channel === null) return res.status(400).json({ error: 'Informe o login ou link público do canal Twitch, sem a chave de transmissão.' });
   const release = guard.mutation();
   if (!release) return res.status(503).json({ error: 'Atualização TEST em andamento.' });
+  settingsUpdating = true;
   const previous = state.twitchPreviewChannel;
   const existed = Object.hasOwn(state, 'twitchPreviewChannel');
   try {
@@ -464,9 +480,14 @@ app.post('/api/twitch-preview', async (req, res, next) => {
   } catch (e) {
     if (existed) state.twitchPreviewChannel = previous; else delete state.twitchPreviewChannel;
     next(e);
-  } finally { release(); }
+  } finally { settingsUpdating = false; release(); }
 });
 app.post('/api/playback-mode', async (req, res, next) => {
+  if (settingsUpdating) return res.status(409).json({ error: 'Aguarde a configuração em andamento.' });
+  const release = guard.mutation();
+  if (!release) return res.status(503).json({ error: 'Atualização TEST em andamento.' });
+  const previous = state.playbackMode;
+  settingsUpdating = true;
   try {
     const mode = req.body?.mode;
     if (mode !== 'loop' && mode !== 'finish') return res.status(400).json({ error: 'Modo inválido. Escolha loop ou finish.' });
@@ -474,7 +495,8 @@ app.post('/api/playback-mode', async (req, res, next) => {
     await saveJson(statePath, state);
     log('Modo de reprodução configurado: ' + (mode === 'loop' ? 'Loop infinito' : 'Finalizar live'));
     res.json({ ok: true, playbackMode: mode, appliesOnNextStart: !!anyChild() || Object.values(streams).some(s => s.starting) });
-  } catch (e) { next(e); }
+  } catch (e) { state.playbackMode = previous; next(e); }
+  finally { settingsUpdating = false; release(); }
 });
 function control(operation, legacyId) {
   return (req, res, next) => {
@@ -497,6 +519,7 @@ function control(operation, legacyId) {
           try { await saveJson(secretsPath, secrets); }
           catch (e) { secrets[platform.key] = previous; throw e; }
         } else if (operation === 'start') {
+          if (libraryUpdating) return res.status(409).json({ error: 'Aguarde a atualização da biblioteca.' });
           if (!selectedExists()) return res.status(400).json({ error: 'Selecione um MP4 primeiro.' });
           if (!hasKey(id)) return res.status(400).json({ error: `Configure sua chave do ${platform.name}.` });
           if (!desired(id)) {
@@ -531,33 +554,49 @@ app.get('/api/videos', (req, res) => res.json({
   videos: storedVideos().map(v => ({ ...v, selected: v.id === selectedId(), inUse: v.id === selectedId() && (!!anyChild() || state.desired) })),
   selectedVideoId: selectedId()
 }));
-app.post('/api/videos/select', async (req, res) => {
+app.post('/api/videos/select', async (req, res, next) => {
+  if (libraryUpdating) return res.status(409).json({ error: 'Aguarde a atualização da biblioteca.' });
   if (state.desired || anyChild() || uploading) return res.status(409).json({ error: 'Pare a live antes de trocar o vídeo.' });
   const id = req.body?.id;
-  if (typeof id !== 'string' || !storedVideos().some(v => v.id === id)) return res.status(404).json({ error: 'Vídeo não encontrado.' });
-  state.selectedVideoId = id;
-  await saveJson(statePath, state);
-  log('Vídeo selecionado: ' + (storedVideos().find(v => v.id === id)?.name || id));
-  res.json({ ok: true, selectedVideoId: id });
+  const target = typeof id === 'string' && storedVideos().find(v => v.id === id);
+  if (!target) return res.status(404).json({ error: 'Vídeo não encontrado.' });
+  const release = guard.mutation();
+  if (!release) return res.status(503).json({ error: 'Atualização TEST em andamento.' });
+  const previous = state.selectedVideoId;
+  libraryUpdating = true;
+  try {
+    state.selectedVideoId = id;
+    await saveJson(statePath, state);
+    log('Vídeo selecionado: ' + target.name);
+    res.json({ ok: true, selectedVideoId: id });
+  } catch (error) { state.selectedVideoId = previous; next(error); }
+  finally { libraryUpdating = false; release(); }
 });
-app.delete('/api/videos/:id', async (req, res) => {
-  if (uploading) return res.status(409).json({ error: 'Aguarde o término do upload.' });
+app.delete('/api/videos/:id', async (req, res, next) => {
+  if (libraryUpdating || uploading) return res.status(409).json({ error: 'Aguarde a atualização da biblioteca ou o término do upload.' });
   const id = req.params.id;
   if (id === selectedId()) return res.status(409).json({ error: 'Selecione outro vídeo antes de excluir o atual.' });
   const target = storedVideos().find(v => v.id === id);
   if (!target) return res.status(404).json({ error: 'Vídeo não encontrado.' });
-  if (id === 'legacy') {
-    return res.status(409).json({ error: 'O MP4 original está protegido. Exclua-o manualmente após fazer backup.' });
-  }
+  if (id === 'legacy') return res.status(409).json({ error: 'O MP4 original está protegido. Exclua-o manualmente após fazer backup.' });
   if (!safeId(id)) return res.status(400).json({ error: 'Identificador inválido.' });
-  await fsp.unlink(path.join(libraryDir, id + '.mp4'));
-  library.videos = library.videos.filter(v => v.id !== id);
-  await saveJson(libraryPath, library);
-  log('Vídeo excluído: ' + target.name);
-  res.json({ ok: true });
+  const release = guard.mutation();
+  if (!release) return res.status(503).json({ error: 'Atualização TEST em andamento.' });
+  const previous = library.videos;
+  libraryUpdating = true;
+  try {
+    // Publish the manifest before removing media, so a failed save never destroys a video.
+    await saveJson(libraryPath, { ...library, videos: previous.filter(v => v && v.id !== id) });
+    try { await fsp.unlink(path.join(libraryDir, id + '.mp4')); }
+    catch (error) { await saveJson(libraryPath, library); throw error; }
+    library.videos = previous.filter(v => v && v.id !== id);
+    log('Vídeo excluído: ' + target.name);
+    res.json({ ok: true });
+  } catch (error) { next(error); }
+  finally { libraryUpdating = false; release(); }
 });
 app.post('/api/upload', (req, res) => {
-  if (uploading) return res.status(409).json({ error: 'Já existe um upload em andamento.' });
+  if (uploading || libraryUpdating) return res.status(409).json({ error: 'Aguarde o upload ou a atualização da biblioteca em andamento.' });
   uploading = true;
   upload.single('video')(req, res, async err => {
     try {
@@ -580,12 +619,18 @@ app.post('/api/upload', (req, res) => {
         await fsp.rm(destination, { force: true });
         throw saveError;
       }
+      let warning;
       if (!hadSelection && !state.desired && !anyChild()) {
+        const previous = state.selectedVideoId;
         state.selectedVideoId = id;
-        await saveJson(statePath, state);
+        try { await saveJson(statePath, state); }
+        catch {
+          state.selectedVideoId = previous;
+          warning = 'MP4 salvo na biblioteca, mas não foi possível selecioná-lo. Tente selecionar novamente.';
+        }
       }
       log('MP4 adicionado à biblioteca: ' + name);
-      res.json({ ok: true, id, name, selected: selectedId() === id });
+      res.json({ ok: true, id, name, selected: selectedId() === id, ...(warning ? { warning } : {}) });
     } catch (e) {
       if (req.file?.path) await fsp.rm(req.file.path, { force: true }).catch(() => {});
       res.status(400).json({ error: e.message });
