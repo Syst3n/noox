@@ -4,7 +4,7 @@ A aplicação recusa o acesso anônimo às APIs e mantém os papéis de administ
 
 ## Login e sessão
 
-As tentativas malsucedidas permanecem contabilizadas durante a janela de um minuto, inclusive após um login válido de administrador ou visitante. Vinte falhas bloqueiam novos logins até a expiração da janela. Sessões já autenticadas e as verificações Basic do executor continuam funcionando durante esse bloqueio.
+As tentativas malsucedidas permanecem contabilizadas durante a janela de um minuto, inclusive após um login válido de administrador ou visitante. Vinte falhas bloqueiam novos logins até a expiração da janela. Sessões já autenticadas e as verificações internas do executor continuam funcionando durante esse bloqueio. A autenticação Basic é restrita à conexão de loopback direta dentro do contêiner, sem cabeçalhos de navegador/origem/proxy. Acesso remoto usa a tela de login e sessões revogáveis; cabeçalhos de encaminhamento não tornam uma conexão confiável.
 
 O identificador de origem continua sendo o endereço da conexão TCP. Não se confia em X-Forwarded-For enviado pelo cliente. Atrás de um proxy, usuários podem compartilhar o mesmo contador; a topologia e a sanitização desses cabeçalhos devem ser verificadas na VPS antes de configurar proxies confiáveis.
 
@@ -27,3 +27,7 @@ Versões fixas precisam de manutenção: revisar atualizações de Node, depend�
 ## Publicação
 
 Mudanças passam pelas validações da PR, pela construção assinada e pelo executor restrito a TEST. O executor só substitui o contêiner quando o TEST está ocioso. Não se alteram o runtime privilegiado instalado, o MAIN, senhas ou o estado do acesso de visualização.
+
+## Entrada de mídia
+
+O upload aceita uma única parte de arquivo, sem campos adicionais. A extensão .mp4 precisa corresponder a um contêiner reconhecido pelo demuxer MOV/MP4; apenas renomear Matroska ou uma playlist não passa pela validação. ffprobe e a entrada de arquivo do FFmpeg têm protocolos limitados a file/pipe, referências externas de tracks desabilitadas e caminhos absolutos de aliases desabilitados. Isso não limita os protocolos da saída RTMP(S). Os testes usam mídia gerada localmente e um destino TCP local para provar que a saída de rede continua funcionando.

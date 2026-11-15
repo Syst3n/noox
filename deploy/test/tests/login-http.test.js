@@ -119,3 +119,71 @@ test('CSP restricts execution to shipped Studio hashes and official Twitch resou
     assert(!rules['script-src'].includes(hash('window.injected = true')));
   }
 });
+
+// Bind an isolated HTTP client to another loopback address to model the untrusted
+// proxy/bridge peer reaching Docker's published port. No real credentials or VPS traffic.
+function requestFrom(c, route, { headers = {}, method = 'GET', body, localAddress = '127.0.0.2' } = {}) {
+  return new Promise((resolve, reject) => {
+    const req = require('node:http').request(new URL(c.base + route), { method, headers, localAddress, timeout: 3000 }, res => {
+      const chunks = []; res.on('data', chunk => chunks.push(chunk));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, text: Buffer.concat(chunks).toString('utf8') }));
+    });
+    req.on('error', reject); req.on('timeout', () => req.destroy(Error('fixture timeout'))); req.end(body);
+  });
+}
+test('pentest: remote Basic authentication cannot bypass the browser login limiter, including forged forwarding headers', async t => {
+  const c = await fixture(t);
+  const wrong = 'Basic ' + Buffer.from('test:disposable-wrong-password').toString('base64');
+  for (let n = 0; n < 25; n++) assert.equal((await requestFrom(c, '/api/status', { headers: { Authorization: wrong } })).status, 401);
+  for (const extra of [{}, { 'X-Forwarded-For': '127.0.0.1', 'X-Real-IP': '127.0.0.1' }, { Forwarded: 'for=127.0.0.1;proto=https', 'X-Forwarded-Host': 'localhost' }])
+    assert.equal((await requestFrom(c, '/api/status', { headers: { Authorization: c.auth, ...extra } })).status, 401);
+  const login = await requestFrom(c, '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'test', password: c.password }) });
+  assert.equal(login.status, 200); const cookie = login.headers['set-cookie'][0].split(';')[0];
+  assert.equal((await requestFrom(c, '/api/status', { headers: { Cookie: cookie } })).status, 200);
+  assert.equal((await c.call('/api/status', { headers: { Authorization: c.auth } })).status, 200, 'direct executor health authentication remains supported');
+});
+test('pentest: loopback proxy requests and browser requests cannot use the internal Basic fallback', async t => {
+  const c = await fixture(t);
+  for (const extra of [{ 'X-Forwarded-For': '198.51.100.1' }, { Forwarded: 'for=198.51.100.1' }, { 'X-Real-IP': '198.51.100.1' }, { 'X-Forwarded-Proto': 'https' }, { 'X-Forwarded-Port': '443' }, { Origin: 'https://test.noox.livesysten.tech' }, { 'Sec-Fetch-Site': 'none' }])
+    assert.equal((await c.call('/api/status', { headers: { Authorization: c.auth, ...extra } })).status, 401);
+  assert.equal((await c.call('/api/status', { headers: { Authorization: c.auth } })).status, 200);
+});
+test('pentest: viewer method/path variations and forged sessions never gain mutation or private-file access', async t => {
+  const c = await fixture(t);
+  assert.equal((await c.call('/api/preview-access', { method: 'POST', headers: { Authorization: c.auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'fixtureviewer', password: 'disposable-viewer-password' }) })).status, 200);
+  const login = await c.login({ username: 'fixtureviewer', password: 'disposable-viewer-password' }), cookie = login.headers.get('set-cookie').split(';')[0];
+  for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'])
+    for (const route of ['/api/start', '/api/destinations/youtube/key', '/API/UPLOAD', '/api/%73tart', '/api/videos/../../data/secrets.json'])
+      assert.equal((await requestFrom(c, route, { method, headers: { Cookie: cookie, Authorization: c.auth } })).status, 403, method + ' ' + route);
+  for (const forged of ['__Host-noox_session=' + 'a'.repeat(43), '__Host-noox_session=%00', '__Host-noox_session=' + 'a'.repeat(44)])
+    assert.equal((await requestFrom(c, '/api/status', { headers: { Cookie: forged } })).status, 401);
+  assert.equal((await (await c.call('/api/status', { headers: { Cookie: cookie } })).json()).readOnly, true);
+  assert.equal((await c.call('/api/preview-access', { method: 'POST', headers: { Authorization: c.auth, 'Content-Type': 'application/json' }, body: '{"enabled":false}' })).status, 200);
+  assert.equal((await requestFrom(c, '/api/status', { headers: { Cookie: cookie, Authorization: c.auth } })).status, 401, 'revoked viewer session cannot fall back to remote Basic');
+});
+test('pentest: CSRF origin variants and malformed login bodies cannot change state or leak submitted credentials', async t => {
+  const c = await fixture(t), login = await c.login(), cookie = login.headers.get('set-cookie').split(';')[0];
+  for (const origin of ['null', 'https://evil.invalid', 'https://test.noox.livesysten.tech.evil.invalid', 'https://test.noox.livesysten.tech@evil.invalid']) {
+    assert.equal((await c.call('/api/playback-mode', { method: 'POST', headers: { Cookie: cookie, Origin: origin, 'Content-Type': 'application/json' }, body: '{"mode":"finish"}' })).status, 403);
+    assert.equal((await c.login(undefined, { Origin: origin })).status, 403);
+  }
+  assert.equal((await c.call('/api/playback-mode', { method: 'POST', headers: { Cookie: cookie, 'Sec-Fetch-Site': 'cross-site', 'Content-Type': 'application/json' }, body: '{"mode":"finish"}' })).status, 403);
+  assert.equal((await (await c.call('/api/status', { headers: { Cookie: cookie } })).json()).playbackMode, 'loop');
+  for (const body of [{ username: { $ne: null }, password: { $ne: null } }, [], { __proto__: { role: 'admin' } }]) assert.equal((await c.login(body)).status, 400);
+  const prototype = await c.call('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"username":"test","password":"disposable-wrong-password","__proto__":{"accessRole":"admin"}}' });
+  assert.equal(prototype.status, 401); assert.equal(prototype.headers.get('set-cookie'), null);
+  const payload = 'SENSITIVE_DISPOSABLE_MARKER', response = await c.call('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: payload, padding: 'a'.repeat(5000) }) });
+  assert.equal(response.status, 413); assert(!(await response.text()).includes(payload)); assert(!c.logs().includes(payload));
+});
+
+test('pentest: command-injection strings, prototype names and preview URLs cannot reach command or state updates', async t => {
+  const c = await fixture(t);
+  for (const platform of ['twitch', 'youtube']) for (const streamKey of ['$(id)', '`id`', 'live_DisposableFixture12345;echo bad', 'live_DisposableFixture12345\nextra', 'live_DisposableFixture12345/../../outside']) {
+    const response = await c.call('/api/destinations/' + platform + '/key', { method: 'POST', headers: { Authorization: c.auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ streamKey }) });
+    assert.equal(response.status, 400);
+  }
+  for (const platform of ['__proto__', 'constructor', 'toString']) assert.equal((await c.call('/api/destinations/' + platform + '/key', { method: 'POST', headers: { Authorization: c.auth, 'Content-Type': 'application/json' }, body: '{"streamKey":"disposable-value"}' })).status, 404);
+  for (const channel of ['javascript:alert(1)', 'data:text/html,anything', 'https://twitch.tv@evil.invalid/channel', '//evil.invalid/channel', { $ne: null }]) assert.equal((await c.call('/api/twitch-preview', { method: 'POST', headers: { Authorization: c.auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ channel }) })).status, 400);
+  assert(!fs.existsSync(path.join(c.root, 'data/secrets.json')));
+  assert.equal((await (await c.call('/api/status', { headers: { Authorization: c.auth } })).json()).twitchPreviewChannel, 'syst3nfps');
+});
