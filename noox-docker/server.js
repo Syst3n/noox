@@ -147,6 +147,14 @@ const credentialsMatch = (user, pass) => {
   return userMatches && passMatches;
 };
 const cookieOptions = { httpOnly: true, secure: true, sameSite: 'strict', path: '/' };
+function internalBasicRequest(req) {
+  const peer = req.socket.remoteAddress;
+  if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(peer)) return false;
+  // The installed executor probes from inside this container. Proxy/browser traffic
+  // must use revocable sessions; forwarding headers never make a peer trusted.
+  return !Object.keys(req.headers).some(header => header.startsWith('x-forwarded-') ||
+    ['forwarded', 'x-real-ip', 'origin', 'sec-fetch-site'].includes(header));
+}
 function sessionId(req) {
   const match = (req.get('cookie') || '').match(/(?:^|;\s*)__Host-noox_session=([A-Za-z0-9_-]{43})(?:;|$)/);
   return match ? digest(match[1]).toString('hex') : null;
@@ -242,8 +250,8 @@ app.use((req, res, next) => {
   let authenticated = !!validSession;
   req.accessRole = validSession ? session.role : null;
   const auth = req.get('authorization') || '';
-  // Browsers use revocable cookies; cached Basic credentials must not undo logout.
-  if (!authenticated && !req.get('sec-fetch-site') && auth.startsWith('Basic ')) {
+  // Basic is only for direct loopback maintenance, never the public login path.
+  if (!authenticated && internalBasicRequest(req) && auth.startsWith('Basic ')) {
     try {
       const raw = Buffer.from(auth.slice(6), 'base64').toString('utf8'), colon = raw.indexOf(':');
       authenticated = colon >= 0 && credentialsMatch(raw.slice(0, colon), raw.slice(colon + 1));
@@ -308,11 +316,11 @@ app.post('/api/preview-access', async (req, res, next) => {
   finally { previewAccessUpdating = false; release(); }
 });
 app.use(express.static(path.join(root, 'public')));
-const upload = multer({ dest: data, limits: { fileSize: 8 * 1024 * 1024 * 1024, files: 1 } });
+const upload = multer({ dest: data, limits: { fileSize: 8 * 1024 * 1024 * 1024, files: 1, fields: 0, parts: 2 } });
 
 function probe(file) {
   return new Promise(resolve => {
-    const p = spawn('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,codec_name,width,height,avg_frame_rate,bit_rate', '-of', 'json', file]);
+    const p = spawn('ffprobe', ['-v', 'error', '-protocol_whitelist', 'file,pipe', '-f', 'mov', '-enable_drefs', '0', '-use_absolute_path', '0', '-show_entries', 'stream=codec_type,codec_name,width,height,avg_frame_rate,bit_rate', '-of', 'json', file]);
     let out = '';
     const timer = setTimeout(() => { p.kill('SIGKILL'); resolve(null); }, 8000);
     p.stdout.on('data', d => { out += d; if (out.length > 1024 * 1024) { p.kill('SIGKILL'); resolve(null); } });
@@ -359,7 +367,8 @@ async function startStream(id) {
     const modeAtStart = playbackMode();
     const args = ['-hide_banner', '-loglevel', 'warning', '-progress', 'pipe:3', '-re'];
     if (modeAtStart === 'loop') args.push('-stream_loop', '-1');
-    args.push('-i', activeVideoPath);
+    // Restrict only this file input; the output still uses the platform's RTMP(S).
+    args.push('-protocol_whitelist', 'file,pipe', '-f', 'mov', '-enable_drefs', '0', '-use_absolute_path', '0', '-i', activeVideoPath);
     if (!meta.hasAudio) args.push('-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=48000');
     args.push('-map', '0:v:0', '-map', meta.hasAudio ? '0:a:0' : '1:a:0',
       '-c:v', 'copy', '-c:a', meta.hasAudio ? 'copy' : 'aac');
