@@ -1,14 +1,18 @@
 # Implantação exclusiva do TEST
 
 O TEST usa imagem por digest imutável, assinatura Ed25519 fixada na VPS e
-executor root versionado. A migração inicial e o gateway restrito foram
-instalados pelo proprietário. A consulta externa do GitHub Actions confirmou
-UID root/chamador 500 e o runtime `879fd7f86d3524dca13c0701fcda3f057ba73720`:
-[execução de prontidão](https://github.com/Syst3n/noox/actions/runs/43644692646).
-A primeira tentativa automática parou antes de acessar a VPS porque o token
-real do GitHub excedeu o limite histórico do cliente. A correção e a atualização
-do runtime estão em [TOKEN-COMPATIBILITY.md](TOKEN-COMPATIBILITY.md); o deploy
-de ponta a ponta ainda precisa ser comprovado. MAIN não faz parte deste fluxo.
+executor root versionado. A migração inicial e o acesso restrito foram
+confirmados. O runtime atual é `21120c71ecda062e65d2c76334e81c084dc4c308`,
+instalado pelo proprietário, com versão anterior preservada. O CI confirmou
+UID root/chamador 500 e esse pin por nonce:
+[verificação externa](https://github.com/Syst3n/noox/actions/runs/43659184507).
+
+As correções de token e estado automático do gh estão registradas em
+[TOKEN-COMPATIBILITY.md](TOKEN-COMPATIBILITY.md) e
+[GH-STATE-ISOLATION.md](GH-STATE-ISOLATION.md). O resultado de cada implantação
+é registrado no workflow [NOOX TEST - Deploy completed signed build](https://github.com/Syst3n/noox/actions/workflows/noox-deploy-test.yml).
+Nonce comprova acesso/runtime; a implantação exige o resultado próprio do
+workflow de deploy. MAIN não faz parte deste fluxo.
 
 ## Fluxo cotidiano
 

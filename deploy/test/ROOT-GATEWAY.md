@@ -1,5 +1,11 @@
 # Gateway restrito do TEST
 
+Estado atual confirmado: runtime 21120c71ecda062e65d2c76334e81c084dc4c308,
+versões anteriores preservadas, upgrade sem mudanças de contêiner/dados e nonce
+externo aprovado em 43659184507. Consulte GH-STATE-ISOLATION.md para os comandos
+administrativos atuais; os comandos das fases anteriores abaixo são históricos.
+O resultado de implantação é registrado separadamente pelo workflow de deploy.
+
 O proprietário confirmou a primeira migração do TEST na VPS. Contêiner gerenciado
 ativo `0a94edd9a2a8af39f00bc5d580496913545887fc00c8487766d3451f2300a7be`, commit
 `4b304eee6e3e07cbff32d34d3347a69bea0f6e13`; legado e original preservados.

@@ -3,7 +3,10 @@
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),net=require('node:net'),crypto=require('node:crypto'),assert=require('node:assert/strict');
 const {spawn,spawnSync}=require('node:child_process'),{once}=require('node:events');
 const {installGateway,localProbe}=require('../install-gateway'),{FILES}=require('../gateway-bundle');
-const {upgradeGateway,PREVIOUS,PREVIOUS_FILES}=require('../upgrade-gateway');
+const originalUpgrade=require('../upgrade-gateway'),cacheUpgrade=require('../upgrade-gateway-cache');
+const cacheCase=process.env.NOOX_DISPOSABLE_CACHE_UPGRADE==='1';
+const {PREVIOUS,PREVIOUS_FILES}=cacheCase?cacheUpgrade:originalUpgrade;
+const upgradeGateway=cacheCase?cacheUpgrade.upgradeGatewayCache:originalUpgrade.upgradeGateway;
 const {policy,authorizedKey}=require('../ssh-authorization'),{fingerprint}=require('../ssh-host-probe');
 const BASE='/opt/noox-test-deploy',HOME='/var/lib/nooxdeploy-ci',AUTH='/usr/local/libexec/noox-test-auth-check',SHELL='/usr/local/libexec/noox-test-auth-shell';
 const targets=['/usr/local/sbin/noox-test-deploy-v3','/usr/local/libexec/noox-test-ssh-command',AUTH,'/usr/local/libexec/noox-test-auth-check-diagnostic','/etc/sudoers.d/noox-test-deploy-ci'];
@@ -34,7 +37,7 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
  const node=BASE+'/tools/node-v22.23.5-linux-x64/bin/node';fs.copyFileSync(process.execPath,node);fs.chownSync(node,0,0);fs.chmodSync(node,0o700);
  const source=path.join(root,'source');fs.mkdirSync(source,{mode:0o700});fs.chmodSync(source,0o700);
  for(const name of [...FILES,'ssh-auth-check.sh','ssh-auth-shell.sh']){const p=path.join(source,name);fs.copyFileSync(path.resolve(__dirname,'..',name),p);fs.chownSync(p,0,0);fs.chmodSync(p,0o600)}
- const previousSource=BASE+'/tools/gateway-installer-'+PREVIOUS;fs.mkdirSync(previousSource,{mode:0o700});fs.chmodSync(previousSource,0o700);
+ const previousSource=BASE+'/tools/'+(cacheCase?'gateway-upgrade-':'gateway-installer-')+PREVIOUS;fs.mkdirSync(previousSource,{mode:0o700});fs.chmodSync(previousSource,0o700);
  for(const [name,sha] of Object.entries(PREVIOUS_FILES)){
   let original=path.resolve(__dirname,'..',name);if(crypto.createHash('sha256').update(fs.readFileSync(original)).digest('hex')!==sha)original=path.resolve(__dirname,'fixtures/pinned-source',sha,name);
   const p=previousSource+'/'+name;fs.copyFileSync(original,p);fs.chownSync(p,0,0);fs.chmodSync(p,0o600);
@@ -69,9 +72,11 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
  }};
  phase='install-previous';const oldInstaller=require(previousSource+'/install-gateway.js').installGateway;
  assert.equal((await oldInstaller({...options,source:previousSource,commit:PREVIOUS,mode:'apply'})).result,'NOOX_TEST_GATEWAY_INSTALLED');probe({base:BASE,commit:PREVIOUS,enabled:true});
+ if(cacheCase){fs.mkdirSync(BASE+'/github-runtime-empty/.local/state/gh',{recursive:true,mode:0o700});write(BASE+'/github-runtime-empty/.local/state/gh/device-id','DISPOSABLE_PRIOR_DEVICE_ID',0o600)}
  phase='upgrade';const upgradeOptions={base:BASE,source,previousSource,commit,installOptions:options};
  assert.equal((await upgradeGateway({...upgradeOptions,mode:'plan'})).result,'NOOX_TEST_GATEWAY_UPGRADE_PLAN_READY');
  assert.equal((await upgradeGateway({...upgradeOptions,mode:'apply'})).result,'NOOX_TEST_GATEWAY_UPGRADED');probe({base:BASE,commit,enabled:true});
+ if(cacheCase){assert.equal(fs.readFileSync(BASE+'/github-runtime-empty/.local/state/gh/device-id','utf8'),'DISPOSABLE_PRIOR_DEVICE_ID');assert.equal(fs.statSync(BASE+'/github-runtime-requests').mode&0o777,0o700)}
  assert(fs.existsSync(BASE+'/runtime-releases/'+PREVIOUS));assert(fs.existsSync(BASE+'/state/gateway-installation-'+PREVIOUS+'.json'));
  phase='deny-extra-commands';
  for(const args of [['/bin/sh'],['/usr/bin/docker'],['/usr/local/sbin/noox-test-deploy-v3','--recover']])assert.equal(run('/usr/bin/sudo',['-n','-l','-U','nooxdeploy-ci','--',...args]).status,1);

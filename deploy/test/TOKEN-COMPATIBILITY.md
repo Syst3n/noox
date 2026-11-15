@@ -1,4 +1,8 @@
-# Compatibilidade do token de CI — correção pendente de bootstrap
+Estado posterior: o proprietário confirmou o upgrade 39d57b4 e a correção de
+isolamento do gh em 21120c7. O runtime atual está em GH-STATE-ISOLATION.md.
+O texto abaixo registra o diagnóstico e a preparação dessa etapa anterior.
+
+# Histórico da compatibilidade do token de CI
 
 A primeira implantação automática (run 43645373004) falhou no cliente com
 CI_BUILD_TOKEN_REJECTED, antes do SSH. O build separado 43645372958 foi aprovado
