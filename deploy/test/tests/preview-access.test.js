@@ -86,3 +86,15 @@ test('viewer can log out during drain while account changes are refused; cross-s
   assert.equal((await c.call('/api/auth/logout', { method: 'POST', headers: { Cookie: cookie, Origin: c.base } })).status, 200);
   assert.equal((await c.call('/api/preview', { headers: { Cookie: cookie } })).status, 401);
 });
+
+test('viewer session churn cannot revoke the administrator session', async t => {
+  const c = await fixture(t);
+  const admin = await c.call('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'admin', password: 'disposable-admin-password' }) });
+  assert.equal(admin.status,200);const adminCookie = admin.headers.get('set-cookie').split(';')[0];
+  await c.configure({ username: 'viewer', password: 'disposable-viewer-password' });
+  const first = await c.login();
+  for(let n=0;n<32;n++) assert.equal((await c.login()).response.status,200);
+  assert.equal((await c.call('/api/status',{headers:{Cookie:first.cookie}})).status,401);
+  const status = await c.call('/api/status',{headers:{Cookie:adminCookie}});
+  assert.equal(status.status,200);assert.equal((await status.json()).readOnly,false);
+});

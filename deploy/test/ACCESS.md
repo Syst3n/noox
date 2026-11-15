@@ -35,7 +35,7 @@ As sessões têm token aleatório opaco de 256 bits, com somente o hash no servi
 e cookie `__Host-noox_session` Secure, HttpOnly, SameSite=Strict, Path=/, sem Domain.
 O TTL absoluto é de 8 horas. Sessões expiram também ao reiniciar o aplicativo.
 A senha não é guardada no navegador por código do Noox nem devolvida pela API.
-Há rotação de token no login, revogação no logout, limite de sessões e tentativas,
+Há rotação de token no login, revogação no logout, limite de sessões por perfil e tentativas,
 checagem de origem nas mutações e respostas sem cache. Não há desafio Basic na
 tela de login. A raiz sem sessão conserva HTTP 401, com o formulário como corpo,
 para compatibilidade com verificadores antigos; `/login` é público e retorna 200.

@@ -179,27 +179,28 @@ app.post('/api/auth/login', (req, res, next) => {
   if (activeLogins >= 4) return res.status(429).json({ error: 'Aguarde alguns segundos e tente novamente.' });
   activeLogins++;
   try {
-  const account = previewAccess;
-  let role = credentialsMatch(user, pass) ? 'admin' : null;
-  if (!role && validPreviewAccess(account) && user.trim().toLowerCase() === account.username) {
-    const hash = await derivePassword(pass, account.salt);
-    if (account === previewAccess && crypto.timingSafeEqual(hash, Buffer.from(account.hash, 'hex'))) role = 'viewer';
-  }
-  if (!role) {
-    if (loginAttempts.size >= 512 && !loginAttempts.has(ip)) loginAttempts.delete(loginAttempts.keys().next().value);
-    const attempt = loginAttempts.get(ip) || { count: 0, until: now + 60000 };
-    attempt.count++; loginAttempts.set(ip, attempt);
-    return res.status(401).json({ error: 'Usuário ou senha inválidos.' });
-  }
-  loginAttempts.delete(ip);
-  for (const [id, session] of sessions) if (session.expires <= now) sessions.delete(id);
-  // Do not let a login fixate an existing browser session.
-  sessions.delete(sessionId(req));
-  if (sessions.size >= 64) sessions.delete(sessions.keys().next().value);
-  const token = crypto.randomBytes(32).toString('base64url');
-  sessions.set(digest(token).toString('hex'), { expires: now + SESSION_MS, role, version: role === 'viewer' ? account.version : null });
-  res.cookie(SESSION_COOKIE, token, { ...cookieOptions, maxAge: SESSION_MS });
-  res.json({ ok: true, destination: '/#dashboard' });
+    const account = previewAccess;
+    let role = credentialsMatch(user, pass) ? 'admin' : null;
+    if (!role && validPreviewAccess(account) && user.trim().toLowerCase() === account.username) {
+      const hash = await derivePassword(pass, account.salt);
+      if (account === previewAccess && crypto.timingSafeEqual(hash, Buffer.from(account.hash, 'hex'))) role = 'viewer';
+    }
+    if (!role) {
+      if (loginAttempts.size >= 512 && !loginAttempts.has(ip)) loginAttempts.delete(loginAttempts.keys().next().value);
+      const attempt = loginAttempts.get(ip) || { count: 0, until: now + 60000 };
+      attempt.count++; loginAttempts.set(ip, attempt);
+      return res.status(401).json({ error: 'Usuário ou senha inválidos.' });
+    }
+    loginAttempts.delete(ip);
+    for (const [id, session] of sessions) if (session.expires <= now) sessions.delete(id);
+    // Do not let a login fixate an existing browser session.
+    sessions.delete(sessionId(req));
+    const sameRoleSessions = [...sessions].filter(([, session]) => session.role === role);
+    if (sameRoleSessions.length >= (role === 'admin' ? 8 : 32)) sessions.delete(sameRoleSessions[0][0]);
+    const token = crypto.randomBytes(32).toString('base64url');
+    sessions.set(digest(token).toString('hex'), { expires: now + SESSION_MS, role, version: role === 'viewer' ? account.version : null });
+    res.cookie(SESSION_COOKIE, token, { ...cookieOptions, maxAge: SESSION_MS });
+    res.json({ ok: true, destination: '/#dashboard' });
   } catch (e) { next(e); } finally { activeLogins--; }
 }, (err, req, res, next) => {
   // Never log a JSON parser error: it can contain submitted credential text.
