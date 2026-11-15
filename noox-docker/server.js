@@ -114,6 +114,19 @@ app.disable('x-powered-by');
 const SESSION_COOKIE = '__Host-noox_session';
 const SESSION_MS = 8 * 60 * 60 * 1000;
 const sessions = new Map(), loginAttempts = new Map();
+const previewAccessPath = path.join(data, 'preview-access.json');
+let previewAccess = readJson(previewAccessPath, { enabled: false });
+let previewAccessUpdating = false, activeLogins = 0;
+function validPreviewAccess(account = previewAccess) {
+  return account?.enabled === true && typeof account.username === 'string' && /^[a-z0-9_.-]{3,32}$/.test(account.username) &&
+    account.username !== username.toLowerCase() && /^[a-f0-9]{64}$/.test(account.salt || '') &&
+    /^[a-f0-9]{128}$/.test(account.hash || '') && safeId(account.version);
+}
+function derivePassword(pass, salt) {
+  return new Promise((resolve, reject) => crypto.scrypt(pass, salt, 64, { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 },
+    (error, result) => error ? reject(error) : resolve(result)));
+}
+const previewAccessStatus = () => ({ enabled: validPreviewAccess(), username: validPreviewAccess() ? previewAccess.username : '' });
 const digest = value => crypto.createHash('sha256').update(value).digest();
 const credentialsMatch = (user, pass) => {
   const userMatches = crypto.timingSafeEqual(digest(user), digest(username));
@@ -158,50 +171,72 @@ app.post('/api/auth/login', (req, res, next) => {
     return res.status(429).json({ error: 'Muitas tentativas. Aguarde um minuto e tente novamente.' });
   }
   next();
-}, express.json({ limit: '4kb' }), (req, res) => {
+}, express.json({ limit: '4kb' }), async (req, res, next) => {
   const user = req.body?.username, pass = req.body?.password;
   if (typeof user !== 'string' || typeof pass !== 'string' || user.length > 256 || pass.length > 2048)
     return res.status(400).json({ error: 'Informe usuário e senha.' });
   const ip = req.socket.remoteAddress || 'unknown', now = Date.now();
-  if (!credentialsMatch(user, pass)) {
+  if (activeLogins >= 4) return res.status(429).json({ error: 'Aguarde alguns segundos e tente novamente.' });
+  activeLogins++;
+  try {
+  const account = previewAccess;
+  let role = credentialsMatch(user, pass) ? 'admin' : null;
+  if (!role && validPreviewAccess(account) && user.trim().toLowerCase() === account.username) {
+    const hash = await derivePassword(pass, account.salt);
+    if (account === previewAccess && crypto.timingSafeEqual(hash, Buffer.from(account.hash, 'hex'))) role = 'preview';
+  }
+  if (!role) {
     if (loginAttempts.size >= 512 && !loginAttempts.has(ip)) loginAttempts.delete(loginAttempts.keys().next().value);
     const attempt = loginAttempts.get(ip) || { count: 0, until: now + 60000 };
     attempt.count++; loginAttempts.set(ip, attempt);
     return res.status(401).json({ error: 'Usuário ou senha inválidos.' });
   }
   loginAttempts.delete(ip);
-  for (const [id, expiry] of sessions) if (expiry <= now) sessions.delete(id);
+  for (const [id, session] of sessions) if (session.expires <= now) sessions.delete(id);
   // Do not let a login fixate an existing browser session.
   sessions.delete(sessionId(req));
   if (sessions.size >= 64) sessions.delete(sessions.keys().next().value);
   const token = crypto.randomBytes(32).toString('base64url');
-  sessions.set(digest(token).toString('hex'), now + SESSION_MS);
+  sessions.set(digest(token).toString('hex'), { expires: now + SESSION_MS, role, version: role === 'preview' ? account.version : null });
   res.cookie(SESSION_COOKIE, token, { ...cookieOptions, maxAge: SESSION_MS });
-  res.json({ ok: true });
+  res.json({ ok: true, destination: role === 'preview' ? '/preview' : '/#dashboard' });
+  } catch (e) { next(e); } finally { activeLogins--; }
 }, (err, req, res, next) => {
   // Never log a JSON parser error: it can contain submitted credential text.
   res.status(err.type === 'entity.too.large' ? 413 : 400).json({ error: 'Não foi possível ler o formulário. Tente novamente.' });
 });
 app.use((req, res, next) => {
-  const id = sessionId(req), expiry = id && sessions.get(id);
-  if (expiry && expiry <= Date.now()) sessions.delete(id);
-  let authenticated = !!expiry && expiry > Date.now();
+  const id = sessionId(req), session = id && sessions.get(id);
+  const validSession = session && session.expires > Date.now() &&
+    (session.role === 'admin' || (session.role === 'preview' && validPreviewAccess() && session.version === previewAccess.version));
+  if (session && !validSession) sessions.delete(id);
+  let authenticated = !!validSession;
+  req.accessRole = validSession ? session.role : null;
   const auth = req.get('authorization') || '';
   if (!authenticated && auth.startsWith('Basic ')) {
     try {
       const raw = Buffer.from(auth.slice(6), 'base64').toString('utf8'), colon = raw.indexOf(':');
       authenticated = colon >= 0 && credentialsMatch(raw.slice(0, colon), raw.slice(colon + 1));
+      if (authenticated) req.accessRole = 'admin';
     } catch {}
   }
   if (!authenticated) {
-    if (req.method === 'GET' && ['/', '/index.html'].includes(req.path))
+    if (req.method === 'GET' && ['/', '/index.html', '/preview'].includes(req.path))
       return res.status(401).sendFile(path.join(root, 'public', 'login.html'));
     return res.status(401).json({ error: 'Sua sessão terminou. Entre novamente.', loginRequired: true });
   }
   if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && !sameOriginMutation(req))
     return res.status(403).json({ error: 'Requisição de outra origem recusada.' });
+  if (req.accessRole === 'preview') {
+    if (req.method === 'GET' && ['/', '/index.html'].includes(req.path)) return res.redirect(303, '/preview');
+    const allowed = (req.method === 'GET' && ['/preview', '/preview.css', '/preview.js', '/twitch-preview.js', '/api/preview'].includes(req.path)) ||
+      (req.method === 'POST' && req.path === '/api/auth/logout');
+    if (!allowed) return res.status(403).json({ error: 'Este acesso permite somente assistir à prévia.' });
+  }
   next();
 });
+app.get('/preview', (req, res) => res.sendFile(path.join(root, 'public', 'preview.html')));
+app.get('/api/preview', (req, res) => res.json({ channel: twitchPreviewChannel() }));
 app.post('/api/auth/logout', (req, res) => {
   sessions.delete(sessionId(req));
   res.clearCookie(SESSION_COOKIE, cookieOptions);
@@ -215,6 +250,33 @@ app.use((req, res, next) => {
     res.once('finish', finish); res.once('close', finish);
   }
   next();
+});
+app.get('/api/preview-access', (req, res) => res.json(previewAccessStatus()));
+app.post('/api/preview-access', async (req, res, next) => {
+  if (previewAccessUpdating) return res.status(409).json({ error: 'Aguarde a atualização do acesso.' });
+  const release = guard.mutation();
+  if (!release) return res.status(503).json({ error: 'Atualização TEST em andamento.' });
+  previewAccessUpdating = true;
+  try {
+    let candidate;
+    if (req.body?.enabled === false) candidate = { enabled: false };
+    else {
+      const user = typeof req.body?.username === 'string' ? req.body.username.trim().toLowerCase() : '';
+      const pass = req.body?.password;
+      if (!/^[a-z0-9_.-]{3,32}$/.test(user) || user === username.toLowerCase())
+        return res.status(400).json({ error: 'Use um usuário de 3 a 32 caracteres, diferente do administrador.' });
+      if (typeof pass !== 'string' || pass.length < 16 || pass.length > 2048)
+        return res.status(400).json({ error: 'Defina uma senha com pelo menos 16 caracteres.' });
+      if (credentialsMatch(username, pass)) return res.status(400).json({ error: 'Use uma senha diferente da senha do administrador.' });
+      const salt = crypto.randomBytes(32).toString('hex');
+      candidate = { enabled: true, username: user, salt, hash: (await derivePassword(pass, salt)).toString('hex'), version: crypto.randomUUID() };
+    }
+    await saveJson(previewAccessPath, candidate);
+    previewAccess = candidate;
+    for (const [id, session] of sessions) if (session.role === 'preview') sessions.delete(id);
+    res.json({ ok: true, ...previewAccessStatus() });
+  } catch (e) { next(e); }
+  finally { previewAccessUpdating = false; release(); }
 });
 app.use(express.static(path.join(root, 'public')));
 const upload = multer({ dest: data, limits: { fileSize: 8 * 1024 * 1024 * 1024, files: 1 } });
@@ -530,7 +592,7 @@ app.post('/api/upload', (req, res) => {
     } finally { uploading = false; }
   });
 });
-app.use((err, req, res, next) => { log(`HTTP: ${err.message}`); res.status(500).json({ error: 'Erro interno.' }); });
+app.use((err, req, res, next) => { log('HTTP: falha ao processar a requisição.'); res.status(err.type === 'entity.too.large' ? 413 : err.type === 'entity.parse.failed' ? 400 : 500).json({ error: 'Não foi possível processar a requisição.' }); });
 const server = app.listen(port, process.env.NOOX_BIND || '127.0.0.1', () => {
   log(`Noox escutando somente em 127.0.0.1:${port}.`);
   for (const id of Object.keys(platforms)) if (desired(id)) startStream(id).catch(e => { streams[id].lastError = e.message; log(`[${platforms[id].name}] ${e.message}`); scheduleRestart(id); });

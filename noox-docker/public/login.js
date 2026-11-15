@@ -21,7 +21,8 @@
       let result; try { result = await response.json(); } catch { throw new Error('Resposta inesperada. Tente novamente.'); }
       if (!response.ok) throw new Error(result.error || 'Não foi possível entrar.');
       password.value = '';
-      if (location.pathname === '/') location.reload(); else location.replace('/#dashboard');
+      if (result.destination === '/preview') location.replace('/preview');
+      else if (location.pathname === '/') location.reload(); else location.replace('/#dashboard');
     } catch (e) { error.textContent = e.message || 'Não foi possível conectar. Tente novamente.'; }
     finally { button.disabled = false; }
   });
