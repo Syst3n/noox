@@ -31,7 +31,7 @@ async function fixture(t) {
   t.after(async () => { await stop(); fs.rmSync(root, { recursive: true, force: true }); });
   await boot(); return { root, marker, base, auth, call, configure, login, boot, stop };
 }
-test('preview account is persisted as a private hash and cannot access any management API or Studio document', async t => {
+test('preview account is persisted as a private hash and can read every Studio tab while every management mutation is refused', async t => {
   const c = await fixture(t);
   assert.equal((await c.call('/api/preview-access')).status, 401);
   assert.equal((await c.configure({ username: 'viewer', password: 'disposable-viewer-password' })).status, 200);
@@ -39,12 +39,14 @@ test('preview account is persisted as a private hash and cannot access any manag
   assert(!stored.includes('disposable-viewer-password')); assert.equal(fs.statSync(file).mode & 0o777, 0o600);
   const info = await (await c.call('/api/preview-access', { headers: { Authorization: c.auth } })).json();
   assert.deepEqual(info, { enabled: true, username: 'viewer' });
-  const { response, cookie } = await c.login(); assert.equal(response.status, 200); assert.equal((await response.json()).destination, '/preview');
+  const { response, cookie } = await c.login(); assert.equal(response.status, 200); assert.equal((await response.json()).destination, '/#dashboard');
   const headers = { Cookie: cookie };
-  assert.equal((await c.call('/preview', { headers })).status, 200);
+  assert.equal((await c.call('/preview', { headers })).status, 303);
   assert.deepEqual(await (await c.call('/api/preview', { headers })).json(), { channel: 'syst3nfps' });
-  for (const route of ['/', '/index.html']) { const r = await c.call(route, { headers }); assert.equal(r.status, 303); assert.equal(r.headers.get('location'), '/preview'); }
-  for (const route of ['/api/status', '/api/metrics', '/api/videos', '/api/preview-access', '/data/secrets.json', '/preview.html']) assert.equal((await c.call(route, { headers })).status, 403);
+  for (const route of ['/', '/index.html']) { const r = await c.call(route, { headers }); assert.equal(r.status, 200); assert.match(await r.text(), /NOOX Studio/); }
+  for (const route of ['/api/status', '/api/metrics', '/api/videos', '/api/preview-access']) assert.equal((await c.call(route, { headers })).status, 200);
+  assert.equal((await (await c.call('/api/status', { headers })).json()).readOnly,true);
+  for (const route of ['/data/secrets.json', '/preview.html']) assert.equal((await c.call(route, { headers })).status,403);
   for (const route of ['/api/start', '/api/stop', '/api/key', '/api/upload', '/api/playback-mode', '/api/twitch-preview', '/api/preview-access', '/api/destinations/twitch/start', '/api/destinations/youtube/stop', '/api/%73tart']) {
     assert.equal((await c.call(route, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: '{}' })).status, 403, route);
   }

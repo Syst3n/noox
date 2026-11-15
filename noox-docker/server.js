@@ -183,7 +183,7 @@ app.post('/api/auth/login', (req, res, next) => {
   let role = credentialsMatch(user, pass) ? 'admin' : null;
   if (!role && validPreviewAccess(account) && user.trim().toLowerCase() === account.username) {
     const hash = await derivePassword(pass, account.salt);
-    if (account === previewAccess && crypto.timingSafeEqual(hash, Buffer.from(account.hash, 'hex'))) role = 'preview';
+    if (account === previewAccess && crypto.timingSafeEqual(hash, Buffer.from(account.hash, 'hex'))) role = 'viewer';
   }
   if (!role) {
     if (loginAttempts.size >= 512 && !loginAttempts.has(ip)) loginAttempts.delete(loginAttempts.keys().next().value);
@@ -197,9 +197,9 @@ app.post('/api/auth/login', (req, res, next) => {
   sessions.delete(sessionId(req));
   if (sessions.size >= 64) sessions.delete(sessions.keys().next().value);
   const token = crypto.randomBytes(32).toString('base64url');
-  sessions.set(digest(token).toString('hex'), { expires: now + SESSION_MS, role, version: role === 'preview' ? account.version : null });
+  sessions.set(digest(token).toString('hex'), { expires: now + SESSION_MS, role, version: role === 'viewer' ? account.version : null });
   res.cookie(SESSION_COOKIE, token, { ...cookieOptions, maxAge: SESSION_MS });
-  res.json({ ok: true, destination: role === 'preview' ? '/preview' : '/#dashboard' });
+  res.json({ ok: true, destination: '/#dashboard' });
   } catch (e) { next(e); } finally { activeLogins--; }
 }, (err, req, res, next) => {
   // Never log a JSON parser error: it can contain submitted credential text.
@@ -208,7 +208,7 @@ app.post('/api/auth/login', (req, res, next) => {
 app.use((req, res, next) => {
   const id = sessionId(req), session = id && sessions.get(id);
   const validSession = session && session.expires > Date.now() &&
-    (session.role === 'admin' || (session.role === 'preview' && validPreviewAccess() && session.version === previewAccess.version));
+    (session.role === 'admin' || (session.role === 'viewer' && validPreviewAccess() && session.version === previewAccess.version));
   if (session && !validSession) sessions.delete(id);
   let authenticated = !!validSession;
   req.accessRole = validSession ? session.role : null;
@@ -227,15 +227,14 @@ app.use((req, res, next) => {
   }
   if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && !sameOriginMutation(req))
     return res.status(403).json({ error: 'Requisição de outra origem recusada.' });
-  if (req.accessRole === 'preview') {
-    if (req.method === 'GET' && ['/', '/index.html'].includes(req.path)) return res.redirect(303, '/preview');
-    const allowed = (req.method === 'GET' && ['/preview', '/preview.css', '/preview.js', '/twitch-preview.js', '/api/preview'].includes(req.path)) ||
+  if (req.accessRole === 'viewer') {
+    const allowed = (req.method === 'GET' && ['/', '/index.html', '/preview', '/twitch-preview.js', '/api/preview', '/api/status', '/api/metrics', '/api/videos', '/api/preview-access'].includes(req.path)) ||
       (req.method === 'POST' && req.path === '/api/auth/logout');
-    if (!allowed) return res.status(403).json({ error: 'Este acesso permite somente assistir à prévia.' });
+    if (!allowed) return res.status(403).json({ error: 'Acesso somente de visualização.' });
   }
   next();
 });
-app.get('/preview', (req, res) => res.sendFile(path.join(root, 'public', 'preview.html')));
+app.get('/preview', (req, res) => res.redirect(303, '/#dashboard'));
 app.get('/api/preview', (req, res) => res.json({ channel: twitchPreviewChannel() }));
 app.post('/api/auth/logout', (req, res) => {
   sessions.delete(sessionId(req));
@@ -265,15 +264,15 @@ app.post('/api/preview-access', async (req, res, next) => {
       const pass = req.body?.password;
       if (!/^[a-z0-9_.-]{3,32}$/.test(user) || user === username.toLowerCase())
         return res.status(400).json({ error: 'Use um usuário de 3 a 32 caracteres, diferente do administrador.' });
-      if (typeof pass !== 'string' || pass.length < 16 || pass.length > 2048)
-        return res.status(400).json({ error: 'Defina uma senha com pelo menos 16 caracteres.' });
+      if (typeof pass !== 'string' || pass.length < 8 || pass.length > 2048)
+        return res.status(400).json({ error: 'Defina uma senha com pelo menos 8 caracteres.' });
       if (credentialsMatch(username, pass)) return res.status(400).json({ error: 'Use uma senha diferente da senha do administrador.' });
       const salt = crypto.randomBytes(32).toString('hex');
       candidate = { enabled: true, username: user, salt, hash: (await derivePassword(pass, salt)).toString('hex'), version: crypto.randomUUID() };
     }
     await saveJson(previewAccessPath, candidate);
     previewAccess = candidate;
-    for (const [id, session] of sessions) if (session.role === 'preview') sessions.delete(id);
+    for (const [id, session] of sessions) if (session.role === 'viewer') sessions.delete(id);
     res.json({ ok: true, ...previewAccessStatus() });
   } catch (e) { next(e); }
   finally { previewAccessUpdating = false; release(); }
@@ -448,7 +447,7 @@ app.get('/api/status', (req, res) => {
     playbackMode: playbackMode(), running: active.length > 0, desired: state.desired,
     hasVideo: selectedExists(), hasKey: hasKey('twitch'), startedAt: active.length ? Math.min(...active.map(s => s.startedAt)) : null,
     uploading, lastError: Object.values(destinations).map(s => s.lastError).filter(Boolean).join(' • '),
-    destinations, twitchPreviewChannel: twitchPreviewChannel(), logs: logLines.slice(-15) });
+    destinations, readOnly: req.accessRole === 'viewer', twitchPreviewChannel: twitchPreviewChannel(), logs: logLines.slice(-15) });
 });
 app.post('/api/twitch-preview', async (req, res, next) => {
   const channel = normalizeTwitchChannel(req.body?.channel);
