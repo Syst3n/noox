@@ -142,10 +142,10 @@ jobs:
           node-version: '22'
       - name: Install dependencies for isolated HTTP tests
         run: npm install --prefix noox-docker --ignore-scripts --package-lock=false --no-audit --no-fund
-      - name: Install native SSH policy parser on this disposable runner
+      - name: Install SSH policy parser and FFmpeg on this disposable runner
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends openssh-server
+          sudo apt-get install -y --no-install-recommends openssh-server ffmpeg
       - name: Test deployment and guard
         run: node --test deploy/test/tests/*.test.js
       - name: Test application and deployment transactions in isolated Docker

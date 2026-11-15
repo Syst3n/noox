@@ -24,6 +24,30 @@ fs.mkdirSync(libraryDir, { recursive: true, mode: 0o700 });
 const readJson = (file, fallback) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; } };
 const state = readJson(statePath, { desired: false });
 const secrets = readJson(secretsPath, { streamKey: '' });
+// Keep the legacy desired flag as an aggregate for the installed TEST executor.
+const platforms = {
+  twitch: { name: 'Twitch', key: 'streamKey', url: 'rtmp://ingest.global-contribute.live-video.net/app/' },
+  youtube: { name: 'YouTube', key: 'youtubeStreamKey', url: 'rtmps://a.rtmps.youtube.com:443/live2/' }
+};
+const previousDestinations = state.destinations;
+state.destinations = {
+  twitch: { desired: previousDestinations ? previousDestinations.twitch?.desired === true : state.desired === true },
+  youtube: { desired: previousDestinations?.youtube?.desired === true }
+};
+state.desired = Object.values(state.destinations).some(s => s.desired);
+const streams = Object.fromEntries(Object.keys(platforms).map(id => [id, {
+  child: null, restarter: null, startedAt: 0, starting: false, lastError: '', control: Promise.resolve(),
+  stats: { bitrateKbps: null, speed: null }
+}]));
+const anyChild = () => Object.values(streams).find(s => s.child)?.child || null;
+function setDesired(id, desired) {
+  state.destinations[id].desired = desired;
+  state.desired = Object.values(state.destinations).some(s => s.desired);
+}
+const desired = id => state.destinations[id].desired;
+const validKey = (id, key) => typeof key === 'string' &&
+  (id === 'twitch' ? /^live_[A-Za-z0-9_\-]{10,200}$/ : /^[A-Za-z0-9_\-]{16,200}$/).test(key);
+const hasKey = id => validKey(id, secrets[platforms[id].key]);
 const library = readJson(libraryPath, { videos: [] });
 if (!Array.isArray(library.videos)) library.videos = [];
 // Compatibilidade: instalações antigas guardam o único MP4 em data/video.mp4.
@@ -42,28 +66,32 @@ function selectedPath() {
   return path.join(libraryDir, id + '.mp4');
 }
 function selectedExists() { const p = selectedPath(); return !!p && fs.existsSync(p); }
-let child = null;
-let restarter = null;
-let startedAt = 0;
-let lastError = '';
 let stopping = false;
 let uploading = false;
 let logLines = [];
 const bootAt = Date.now();
-let streamStats = { bitrateKbps: null, speed: null };
+// Retain old keys in the redactor while late stderr from a stopped process drains.
+const secretRedactions = new Set(Object.values(platforms).map(p => secrets[p.key]).filter(Boolean));
 const log = (text) => {
-  const sanitized = String(text).replaceAll(secrets.streamKey || '\u0000', '[CHAVE_OCULTA]');
+  let sanitized = String(text);
+  for (const key of secretRedactions) sanitized = sanitized.replaceAll(key, '[CHAVE_OCULTA]');
   logLines.push(`${new Date().toISOString()} ${sanitized.slice(0, 500)}`);
   logLines = logLines.slice(-100);
   console.log(sanitized.slice(0, 500));
 };
-const saveJson = async (file, obj) => {
-  const tmp = `${file}.tmp`;
-  await fsp.writeFile(tmp, JSON.stringify(obj, null, 2), { mode: 0o600 });
-  await fsp.chmod(tmp, 0o600);
-  await fsp.rename(tmp, file);
+const writes = new Map();
+const saveJson = (file, obj) => {
+  const contents = JSON.stringify(obj, null, 2);
+  const pending = (writes.get(file) || Promise.resolve()).catch(() => {}).then(async () => {
+    const tmp = `${file}.${crypto.randomUUID()}.tmp`;
+    try {
+      await fsp.writeFile(tmp, contents, { mode: 0o600, flag: 'wx' });
+      await fsp.rename(tmp, file);
+    } finally { await fsp.rm(tmp, { force: true }); }
+  });
+  writes.set(file, pending);
+  return pending;
 };
-const validKey = (key) => /^live_[A-Za-z0-9_\-]{10,200}$/.test(key);
 const app = express();
 app.disable('x-powered-by');
 app.use((req, res, next) => {
@@ -105,9 +133,11 @@ function probe(file) {
   return new Promise(resolve => {
     const p = spawn('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,codec_name,width,height,avg_frame_rate,bit_rate', '-of', 'json', file]);
     let out = '';
-    p.stdout.on('data', d => { out += d; });
-    p.on('error', () => resolve(null));
+    const timer = setTimeout(() => { p.kill('SIGKILL'); resolve(null); }, 8000);
+    p.stdout.on('data', d => { out += d; if (out.length > 1024 * 1024) { p.kill('SIGKILL'); resolve(null); } });
+    p.on('error', () => { clearTimeout(timer); resolve(null); });
     p.on('close', code => {
+      clearTimeout(timer);
       try {
         const streams = JSON.parse(out).streams || [];
         resolve(code === 0 && streams.some(s => s.codec_type === 'video') ? { hasAudio: streams.some(s => s.codec_type === 'audio'), video: streams.find(s => s.codec_type === 'video'), audio: streams.find(s => s.codec_type === 'audio') } : null);
@@ -115,83 +145,114 @@ function probe(file) {
     });
   });
 }
-function scheduleRestart() {
-  if (restarter || !state.desired || stopping) return;
-  restarter = setTimeout(() => {
-    restarter = null;
-    if (guard.blocked()) { scheduleRestart(); return; }
-    startStream().catch(e => { lastError = e.message; log(e.message); scheduleRestart(); });
-  }, guard.blocked() ? 500 : 10000);
+function scheduleRestart(id) {
+  const stream = streams[id];
+  if (stream.restarter || !desired(id) || stopping) return;
+  stream.restarter = setTimeout(() => {
+    stream.restarter = null;
+    startStream(id).catch(e => { stream.lastError = e.message; log(`[${platforms[id].name}] ${e.message}`); scheduleRestart(id); });
+  }, guard.blocked() || guard.starting ? 500 : 10000);
 }
-async function startStream() {
-  if (child || !state.desired || stopping) return;
-  if (!guard.begin()) { scheduleRestart(); return; }
+async function startStream(id) {
+  const stream = streams[id], platform = platforms[id];
+  if (stream.child || stream.starting || !desired(id) || stopping) return;
+  if (!guard.begin()) { scheduleRestart(id); return; }
+  stream.starting = true;
   try {
-  if (!selectedExists()) throw new Error('Selecione um MP4 válido antes de iniciar.');
-  const activeVideoPath = selectedPath();
-  if (!validKey(secrets.streamKey)) throw new Error('Configure a chave de transmissao da Twitch.');
-  const meta = await probe(activeVideoPath);
-  if (!meta) throw new Error('O MP4 nao possui video valido.');
-  // 1 vCPU: nunca recodificar vídeo na VPS. Validar arquivo preparado previamente.
-  const v = meta.video;
-  const fpsParts = (v.avg_frame_rate || '0/1').split('/').map(Number);
-  const fps = fpsParts[1] ? fpsParts[0] / fpsParts[1] : 0;
-  if (v.codec_name !== 'h264' || v.width > 1920 || v.height > 1080 || fps < 24 || fps > 60.1) {
-    throw new Error('MP4 incompatível com modo 1 vCPU: prepare vídeo H.264 até 1080p e 24–60 FPS antes do upload.');
-  }
-  if (meta.hasAudio && meta.audio.codec_name !== 'aac') {
-    throw new Error('Áudio incompatível: prepare o MP4 com AAC antes do upload.');
-  }
-  if (guard.blocked() || !state.desired || stopping) { scheduleRestart(); return; }
-  const modeAtStart = playbackMode();
-  const args = [ '-hide_banner', '-loglevel', 'warning', '-progress', 'pipe:3', '-re' ];
-  if (modeAtStart === 'loop') args.push('-stream_loop', '-1');
-  args.push('-i', activeVideoPath);
-  if (!meta.hasAudio) args.push('-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=48000');
-  args.push('-map', '0:v:0', '-map', meta.hasAudio ? '0:a:0' : '1:a:0',
-    '-c:v', 'copy', '-c:a', meta.hasAudio ? 'copy' : 'aac',
-    '-f', 'flv', `rtmp://ingest.global-contribute.live-video.net/app/${secrets.streamKey}`);
-  log('Iniciando FFmpeg para Twitch (cópia H.264, sem recodificar vídeo).');
-  const p = spawn('ffmpeg', args, { stdio: ['ignore', 'ignore', 'pipe', 'pipe'] });
-  streamStats = { bitrateKbps: null, speed: null };
-  let progressBuffer = '';
-  p.stdio[3].setEncoding('utf8');
-  p.stdio[3].on('data', chunk => {
-    progressBuffer += chunk;
-    if (progressBuffer.length > 16384) progressBuffer = progressBuffer.slice(-8192);
-    let end;
-    while ((end = progressBuffer.indexOf('\n')) !== -1) {
-      const line = progressBuffer.slice(0, end).trim();
-      progressBuffer = progressBuffer.slice(end + 1);
-      const eq = line.indexOf('=');
-      if (eq <= 0) continue;
-      const key = line.slice(0, eq);
-      const val = parseFloat(line.slice(eq + 1));
-      if (key === 'bitrate') streamStats.bitrateKbps = Number.isFinite(val) ? val : null;
-      if (key === 'speed') streamStats.speed = Number.isFinite(val) ? val : null;
+    if (!selectedExists()) throw new Error('Selecione um MP4 válido antes de iniciar.');
+    const activeVideoPath = selectedPath();
+    if (!hasKey(id)) throw new Error(`Configure a chave de transmissão do ${platform.name}.`);
+    const meta = await probe(activeVideoPath);
+    if (!meta) throw new Error('O MP4 não possui vídeo válido.');
+    // 1 vCPU: never transcode video, including when both destinations are active.
+    const v = meta.video;
+    const fpsParts = (v.avg_frame_rate || '0/1').split('/').map(Number);
+    const fps = fpsParts[1] ? fpsParts[0] / fpsParts[1] : 0;
+    if (v.codec_name !== 'h264' || v.width > 1920 || v.height > 1080 || fps < 24 || fps > 60.1) {
+      throw new Error('MP4 incompatível com modo 1 vCPU: prepare vídeo H.264 até 1080p e 24–60 FPS antes do upload.');
     }
-  });
-  child = p;
-  startedAt = Date.now();
-  p.stderr.on('data', d => log(d.toString().trim()));
-  p.on('error', e => { lastError = e.message; log(`Erro FFmpeg: ${e.message}`); });
-  p.on('close', code => {
-    if (child === p) child = null;
-    log(`FFmpeg encerrado (codigo ${code}).`);
-    if (state.desired && !stopping && modeAtStart === 'finish' && code === 0) {
-      state.desired = false;
-      saveJson(statePath, state)
-        .then(() => log('Vídeo finalizado normalmente. Live encerrada conforme configuração.'))
-        .catch(e => { lastError = e.message; log('Falha ao salvar estado após fim do vídeo: ' + e.message); });
-    } else if (state.desired && !stopping) {
-      scheduleRestart();
+    if (meta.hasAudio && meta.audio.codec_name !== 'aac') {
+      throw new Error('Áudio incompatível: prepare o MP4 com AAC antes do upload.');
     }
-  });
-  } finally { guard.end(); }
+    if (guard.blocked() || !desired(id) || stopping) { scheduleRestart(id); return; }
+    const modeAtStart = playbackMode();
+    const args = ['-hide_banner', '-loglevel', 'warning', '-progress', 'pipe:3', '-re'];
+    if (modeAtStart === 'loop') args.push('-stream_loop', '-1');
+    args.push('-i', activeVideoPath);
+    if (!meta.hasAudio) args.push('-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=48000');
+    args.push('-map', '0:v:0', '-map', meta.hasAudio ? '0:a:0' : '1:a:0',
+      '-c:v', 'copy', '-c:a', meta.hasAudio ? 'copy' : 'aac');
+    // Synthetic silence must end with the video in finish mode.
+    if (!meta.hasAudio && modeAtStart === 'finish') args.push('-shortest');
+    args.push('-f', 'flv', platform.url + secrets[platform.key]);
+    stream.lastError = '';
+    log(`[${platform.name}] Iniciando FFmpeg (cópia H.264, sem recodificar vídeo).`);
+    const p = spawn('ffmpeg', args, { stdio: ['ignore', 'ignore', 'pipe', 'pipe'] });
+    stream.stats = { bitrateKbps: null, speed: null };
+    let progressBuffer = '';
+    p.stdio[3].setEncoding('utf8');
+    p.stdio[3].on('data', chunk => {
+      progressBuffer += chunk;
+      if (progressBuffer.length > 16384) progressBuffer = progressBuffer.slice(-8192);
+      let end;
+      while ((end = progressBuffer.indexOf('\n')) !== -1) {
+        const line = progressBuffer.slice(0, end).trim();
+        progressBuffer = progressBuffer.slice(end + 1);
+        const eq = line.indexOf('=');
+        if (eq <= 0) continue;
+        const key = line.slice(0, eq), val = parseFloat(line.slice(eq + 1));
+        if (key === 'bitrate') stream.stats.bitrateKbps = Number.isFinite(val) ? val : null;
+        if (key === 'speed') stream.stats.speed = Number.isFinite(val) ? val : null;
+      }
+    });
+    stream.child = p;
+    stream.startedAt = Date.now();
+    let stderr = '';
+    p.stderr.setEncoding('utf8');
+    p.stderr.on('data', d => {
+      stderr += d;
+      let end;
+      while ((end = stderr.indexOf('\n')) !== -1) {
+        log(`[${platform.name}] ${stderr.slice(0, end).trim()}`);
+        stderr = stderr.slice(end + 1);
+      }
+      // Discard oversized incomplete lines rather than expose partial credentials.
+      if (stderr.length > 16384) stderr = '';
+    });
+    p.on('error', e => { stream.lastError = 'Falha ao iniciar FFmpeg: ' + e.message; log(`[${platform.name}] ${stream.lastError}`); });
+    p.on('close', code => {
+      clearTimeout(p.nooxKillTimer);
+      if (stderr) log(`[${platform.name}] ${stderr.trim()}`);
+      if (stream.child !== p) return;
+      stream.child = null;
+      log(`[${platform.name}] FFmpeg encerrado (código ${code}).`);
+      if (desired(id) && !stopping && !p.nooxStopRequested && modeAtStart === 'finish' && code === 0) {
+        setDesired(id, false);
+        saveJson(statePath, state)
+          .then(() => log(`[${platform.name}] Vídeo finalizado. Live encerrada conforme configuração.`))
+          .catch(e => { stream.lastError = e.message; log(`[${platform.name}] Falha ao salvar estado: ${e.message}`); });
+      } else if (desired(id) && !stopping) {
+        if (code !== 0) stream.lastError = 'A conexão encerrou. Tentando reconectar; confira a chave e o painel da plataforma.';
+        scheduleRestart(id);
+      }
+    });
+  } finally { stream.starting = false; guard.end(); }
 }
-function stopChild() {
-  if (restarter) { clearTimeout(restarter); restarter = null; }
-  if (child) child.kill('SIGTERM');
+function stopChild(id) {
+  const stream = streams[id];
+  if (stream.restarter) { clearTimeout(stream.restarter); stream.restarter = null; }
+  if (stream.child && !stream.child.nooxStopRequested) {
+    const p = stream.child;
+    p.nooxStopRequested = true;
+    p.kill('SIGTERM');
+    p.nooxKillTimer = setTimeout(() => { if (stream.child === p) p.kill('SIGKILL'); }, 5000);
+    p.nooxKillTimer.unref();
+  }
+}
+function destinationStatus(id) {
+  const s = streams[id];
+  return { running: !!s.child && s.child.exitCode === null, desired: desired(id), starting: s.starting,
+    stopping: !!s.child && !desired(id), hasKey: hasKey(id), startedAt: s.child ? s.startedAt : null, lastError: s.lastError };
 }
 const readCgroup = filename => { try { return fs.readFileSync(filename, 'utf8').trim(); } catch { return null; } };
 let previousCpu = null;
@@ -210,53 +271,100 @@ function cpuPercent() {
 app.get('/api/metrics', (req, res) => {
   const mem = readCgroup('/sys/fs/cgroup/memory.current');
   const limit = readCgroup('/sys/fs/cgroup/memory.max');
-  const active = !!child && child.exitCode === null;
+  const live = Object.keys(platforms).filter(id => destinationStatus(id).running);
+  const bitrate = live.map(id => streams[id].stats.bitrateKbps);
+  const firstStart = live.length ? Math.min(...live.map(id => streams[id].startedAt)) : null;
   res.json({
     cpuPercent: cpuPercent(),
     memoryUsedBytes: mem !== null && Number.isFinite(Number(mem)) ? Number(mem) : null,
     memoryLimitBytes: limit && limit !== 'max' && Number.isFinite(Number(limit)) ? Number(limit) : null,
     serviceUptimeSeconds: Math.floor((Date.now() - bootAt) / 1000),
-    liveSeconds: active ? Math.floor((Date.now() - startedAt) / 1000) : 0,
+    liveSeconds: firstStart ? Math.floor((Date.now() - firstStart) / 1000) : 0,
     videoBytes: selectedExists() ? fs.statSync(selectedPath()).size : null,
-    stream: active ? streamStats : null
+    stream: live.length ? { bitrateKbps: bitrate.every(n => n !== null) ? bitrate.reduce((a, b) => a + b, 0) : null } : null,
+    destinations: Object.fromEntries(Object.keys(platforms).map(id => [id, {
+      liveSeconds: destinationStatus(id).running ? Math.floor((Date.now() - streams[id].startedAt) / 1000) : 0,
+      stream: destinationStatus(id).running ? streams[id].stats : null
+    }]))
   });
 });
-app.get('/api/status', (req, res) => res.json({ deployGuardVersion: process.env.NOOX_DEPLOY_MARKER ? 1 : 0, draining: guard.blocked(), drainReady: guard.ready({ desired: state.desired, child, uploading }), playbackMode: playbackMode(), running: !!child && child.exitCode === null, desired: !!state.desired, hasVideo: selectedExists(), hasKey: validKey(secrets.streamKey), startedAt: child ? startedAt : null, uploading, lastError, logs: logLines.slice(-15) }));
-app.post('/api/playback-mode', async (req, res) => {
-  const mode = req.body?.mode;
-  if (mode !== 'loop' && mode !== 'finish') return res.status(400).json({ error: 'Modo inválido. Escolha loop ou finish.' });
-  state.playbackMode = mode;
-  await saveJson(statePath, state);
-  log('Modo de reprodução configurado: ' + (mode === 'loop' ? 'Loop infinito' : 'Finalizar live'));
-  res.json({ ok: true, playbackMode: mode, appliesOnNextStart: !!child });
+app.get('/api/status', (req, res) => {
+  const destinations = Object.fromEntries(Object.keys(platforms).map(id => [id, destinationStatus(id)]));
+  const active = Object.values(destinations).filter(s => s.running);
+  res.json({ deployGuardVersion: process.env.NOOX_DEPLOY_MARKER ? 1 : 0, draining: guard.blocked(),
+    drainReady: guard.ready({ desired: state.desired, child: anyChild(), uploading }),
+    playbackMode: playbackMode(), running: active.length > 0, desired: state.desired,
+    hasVideo: selectedExists(), hasKey: hasKey('twitch'), startedAt: active.length ? Math.min(...active.map(s => s.startedAt)) : null,
+    uploading, lastError: Object.values(destinations).map(s => s.lastError).filter(Boolean).join(' • '),
+    destinations, logs: logLines.slice(-15) });
 });
-app.post('/api/key', async (req, res) => {
-  if (state.desired || child) return res.status(409).json({ error: 'Pare a live antes de alterar a chave.' });
-  if (!validKey(req.body?.streamKey || '')) return res.status(400).json({ error: 'Chave invalida. Cole a chave de stream Twitch (live_...).' });
-  secrets.streamKey = req.body.streamKey;
-  await saveJson(secretsPath, secrets);
-  res.json({ ok: true });
+app.post('/api/playback-mode', async (req, res, next) => {
+  try {
+    const mode = req.body?.mode;
+    if (mode !== 'loop' && mode !== 'finish') return res.status(400).json({ error: 'Modo inválido. Escolha loop ou finish.' });
+    state.playbackMode = mode;
+    await saveJson(statePath, state);
+    log('Modo de reprodução configurado: ' + (mode === 'loop' ? 'Loop infinito' : 'Finalizar live'));
+    res.json({ ok: true, playbackMode: mode, appliesOnNextStart: !!anyChild() || Object.values(streams).some(s => s.starting) });
+  } catch (e) { next(e); }
 });
-app.post('/api/start', async (req, res) => {
-  if (!selectedExists()) return res.status(400).json({ error: 'Selecione um MP4 primeiro.' });
-  if (!validKey(secrets.streamKey)) return res.status(400).json({ error: 'Configure sua chave Twitch.' });
-  state.desired = true;
-  await saveJson(statePath, state);
-  try { await startStream(); res.json({ ok: true }); }
-  catch (e) { lastError = e.message; state.desired = false; await saveJson(statePath, state); res.status(500).json({ error: e.message }); }
-});
-app.post('/api/stop', async (req, res) => {
-  state.desired = false;
-  await saveJson(statePath, state);
-  stopChild();
-  res.json({ ok: true });
-});
+function control(operation, legacyId) {
+  return (req, res, next) => {
+    const id = legacyId || req.params.platform;
+    if (!Object.hasOwn(platforms, id)) return res.status(404).json({ error: 'Plataforma não encontrada.' });
+    const stream = streams[id], platform = platforms[id];
+    // Serialize controls for one destination; the other destination remains independent.
+    const task = stream.control.catch(() => {}).then(async () => {
+      if (guard.blocked() || stopping) return res.status(503).json({ error: 'Atualização TEST em andamento.' });
+      const release = guard.mutation();
+      if (!release) return res.status(503).json({ error: 'Atualização TEST em andamento.' });
+      try {
+        if (operation === 'key') {
+          if (desired(id) || stream.child || stream.starting) return res.status(409).json({ error: `Pare a live do ${platform.name} antes de alterar a chave.` });
+          const key = req.body?.streamKey;
+          if (!validKey(id, key)) return res.status(400).json({ error: `Chave inválida. Cole somente a chave de transmissão do ${platform.name}.` });
+          const previous = secrets[platform.key];
+          secretRedactions.add(key);
+          secrets[platform.key] = key;
+          try { await saveJson(secretsPath, secrets); }
+          catch (e) { secrets[platform.key] = previous; throw e; }
+        } else if (operation === 'start') {
+          if (!selectedExists()) return res.status(400).json({ error: 'Selecione um MP4 primeiro.' });
+          if (!hasKey(id)) return res.status(400).json({ error: `Configure sua chave do ${platform.name}.` });
+          if (!desired(id)) {
+            setDesired(id, true);
+            try { await saveJson(statePath, state); }
+            catch (e) { setDesired(id, false); throw e; }
+          }
+          try { await startStream(id); }
+          catch (e) {
+            stream.lastError = e.message; setDesired(id, false); await saveJson(statePath, state);
+            return res.status(500).json({ error: e.message });
+          }
+        } else {
+          setDesired(id, false);
+          // Stop even if persistence fails; failure must not leave the process live.
+          stopChild(id);
+          await saveJson(statePath, state);
+        }
+        res.json({ ok: true, platform: id });
+      } finally { release(); }
+    });
+    stream.control = task;
+    task.catch(next);
+  };
+}
+for (const operation of ['key', 'start', 'stop']) {
+  app.post('/api/destinations/:platform/' + operation, control(operation));
+  // Existing clients keep their Twitch-specific controls.
+  app.post('/api/' + operation, control(operation, 'twitch'));
+}
 app.get('/api/videos', (req, res) => res.json({
-  videos: storedVideos().map(v => ({ ...v, selected: v.id === selectedId(), inUse: v.id === selectedId() && (!!child || state.desired) })),
+  videos: storedVideos().map(v => ({ ...v, selected: v.id === selectedId(), inUse: v.id === selectedId() && (!!anyChild() || state.desired) })),
   selectedVideoId: selectedId()
 }));
 app.post('/api/videos/select', async (req, res) => {
-  if (state.desired || child || uploading) return res.status(409).json({ error: 'Pare a live antes de trocar o vídeo.' });
+  if (state.desired || anyChild() || uploading) return res.status(409).json({ error: 'Pare a live antes de trocar o vídeo.' });
   const id = req.body?.id;
   if (typeof id !== 'string' || !storedVideos().some(v => v.id === id)) return res.status(404).json({ error: 'Vídeo não encontrado.' });
   state.selectedVideoId = id;
@@ -304,7 +412,7 @@ app.post('/api/upload', (req, res) => {
         await fsp.rm(destination, { force: true });
         throw saveError;
       }
-      if (!hadSelection && !state.desired && !child) {
+      if (!hadSelection && !state.desired && !anyChild()) {
         state.selectedVideoId = id;
         await saveJson(statePath, state);
       }
@@ -319,14 +427,14 @@ app.post('/api/upload', (req, res) => {
 app.use((err, req, res, next) => { log(`HTTP: ${err.message}`); res.status(500).json({ error: 'Erro interno.' }); });
 const server = app.listen(port, process.env.NOOX_BIND || '127.0.0.1', () => {
   log(`Noox escutando somente em 127.0.0.1:${port}.`);
-  if (state.desired) startStream().catch(e => { lastError = e.message; log(e.message); scheduleRestart(); });
+  for (const id of Object.keys(platforms)) if (desired(id)) startStream(id).catch(e => { streams[id].lastError = e.message; log(`[${platforms[id].name}] ${e.message}`); scheduleRestart(id); });
 });
 // Twitch limita a duracao de uma sessao: renovar antes das 48 horas.
 setInterval(() => {
-  if (child && state.desired && Date.now() - startedAt > 40 * 60 * 60 * 1000) {
-    log('Renovacao programada da sessao apos 40 horas.');
-    stopChild();
+  if (streams.twitch.child && desired('twitch') && Date.now() - streams.twitch.startedAt > 40 * 60 * 60 * 1000) {
+    log('[Twitch] Renovação programada da sessão após 40 horas.');
+    stopChild('twitch');
   }
 }, 60000).unref();
-process.on('SIGTERM', () => { stopping = true; stopChild(); server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 5000).unref(); });
+process.on('SIGTERM', () => { stopping = true; for (const id of Object.keys(platforms)) stopChild(id); server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 5000).unref(); });
 
