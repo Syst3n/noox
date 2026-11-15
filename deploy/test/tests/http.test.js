@@ -35,14 +35,24 @@ test('real HTTP auth, drain, restart and playback persistence in temporary data 
   try {
     await boot();assert.equal((await call('status',{},false)).status,401);
     let s=await (await call('status')).json();assert.equal(s.deployGuardVersion,1);assert.equal(s.draining,false);
+    assert.equal(s.twitchPreviewChannel,'syst3nfps');
+    assert.equal((await call('twitch-preview',{method:'POST',headers:{'Content-Type':'application/json'},body:'{"channel":"demo"}'},false)).status,401);
+    const preview=(channel)=>call('twitch-preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({channel})});
+    for(const invalid of [null,{},'https://evil.example/syst3nfps','https://twitch.tv@evil.example/syst3nfps','https://www.twitch.tv/directory/following','<script>alert(1)</script>','a'.repeat(257)])
+      assert.equal((await preview(invalid)).status,400);
+    assert.equal((await preview('Twitch.tv/Syst3nFPS?source=share')).status,200);
+    assert.equal((await (await call('status')).json()).twitchPreviewChannel,'syst3nfps');
+    assert.equal((await preview('')).status,200);
+    assert.equal((await (await call('status')).json()).twitchPreviewChannel,'');
+    assert.equal((await preview('https://www.twitch.tv/preview_fixture')).status,200);
     let r=await call('playback-mode',{method:'POST',headers:{'Content-Type':'application/json'},body:'{"mode":"finish"}'});
     assert.equal(r.status,200);
     fs.writeFileSync(marker,'');s=await (await call('status')).json();assert.equal(s.drainReady,true);
-    for(const endpoint of ['start','upload','key','playback-mode','videos/select'])
+    for(const endpoint of ['start','upload','key','playback-mode','videos/select','twitch-preview'])
       assert.equal((await call(endpoint,{method:'POST'})).status,503);
     assert.equal((await call('status',{},false)).status,401);
     await stop();await boot();s=await (await call('status')).json();
-    assert.equal(s.draining,true);assert.equal(s.drainReady,true);assert.equal(s.playbackMode,'finish');
+    assert.equal(s.draining,true);assert.equal(s.drainReady,true);assert.equal(s.playbackMode,'finish');assert.equal(s.twitchPreviewChannel,'preview_fixture');
     assert.equal((await call('videos')).status,200);
     fs.unlinkSync(marker);assert.equal((await call('start',{method:'POST'})).status,400); // no media/key; never contacts Twitch
   } finally {await stop();fs.rmSync(root,{recursive:true,force:true})}

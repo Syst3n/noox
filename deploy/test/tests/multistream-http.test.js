@@ -28,7 +28,7 @@ async function fixture(t, { state = { desired: false, playbackMode: 'loop' }, me
   put('ffprobe', `const fs=require('fs');setTimeout(()=>console.log(${JSON.stringify(JSON.stringify(probe))}),fs.existsSync(${JSON.stringify(path.join(root, 'slow-probe'))})?600:0);`);
   // Only synthetic keys and local child processes. Never connect to either platform.
   put('ffmpeg', `const fs=require('fs'),path=require('path');const root=${JSON.stringify(root)},args=process.argv.slice(2),url=args.at(-1),id=url.includes('youtube.com')?'youtube':'twitch';
-    const file=path.join(root,id+'.json');fs.writeFileSync(file,JSON.stringify({pid:process.pid,args}));
+    const file=path.join(root,id+'.json'),tmp=file+'.'+process.pid+'.tmp';fs.writeFileSync(tmp,JSON.stringify({pid:process.pid,args}));fs.renameSync(tmp,file);
     const key=url.slice(url.lastIndexOf('/')+1);process.stderr.write('fixture '+key.slice(0,8));setTimeout(()=>process.stderr.write(key.slice(8)+'\\n'),10);
     fs.writeSync(3,'bitrate=1234.5kbits/s\\nspeed=1.0x\\n');
     const timer=setInterval(()=>{let code;try{code=Number(fs.readFileSync(path.join(root,id+'.exit'),'utf8'));fs.unlinkSync(path.join(root,id+'.exit'));process.exit(code)}catch{}},20);
@@ -73,6 +73,10 @@ test('start separately, overlap, stop Twitch without stopping YouTube, persist a
   assert.equal((await c.call('destinations/youtube/start')).status, 200);
   await until(async () => (await c.status()).destinations.youtube.running && fs.existsSync(path.join(c.root, 'youtube.json')));
   const youtube = c.record('youtube');
+  const updated=await c.call('twitch-preview',{channel:'https://www.twitch.tv/preview_fixture'});
+  assert.equal(updated.status,200);assert.equal((await c.status()).twitchPreviewChannel,'preview_fixture');
+  assert.equal((await c.status()).destinations.youtube.running,true);assert.equal(c.saved().desired,true);
+
   assert.match(youtube.args.at(-1), /^rtmps:\/\/a\.rtmps\.youtube\.com:443\/live2\//);
   assert.equal(youtube.args[youtube.args.indexOf('-c:v') + 1], 'copy');
   assert.equal(youtube.args[youtube.args.indexOf('-c:a') + 1], 'copy');
