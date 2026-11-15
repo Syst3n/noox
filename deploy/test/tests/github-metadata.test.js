@@ -39,8 +39,11 @@ test('metadata adapter invokes only installed CLI, fixed GET and isolated creden
   assert.equal(calls[0].bin, cfg.cli);
   assert.deepEqual(calls[0].args, ['api', '--hostname', 'github.com', '--method', 'GET', endpoint]);
   assert(!calls[0].args.some(arg => arg.includes(TOKEN)));
+  const work=path.dirname(calls[0].options.env.HOME);
+  assert.notEqual(work,path.dirname(calls[1].options.env.HOME));assert(!fs.existsSync(work));
   assert.deepEqual(calls[0].options.env, {
-    PATH: '/usr/bin:/bin', HOME: cfg.config, GH_CONFIG_DIR: cfg.config,
+    PATH: '/usr/bin:/bin', HOME: work+'/home', GH_CONFIG_DIR: work+'/config',
+    XDG_STATE_HOME:work+'/state',XDG_CACHE_HOME:work+'/cache',XDG_CONFIG_HOME:work+'/xdg',
     GH_HOST: 'github.com', GH_TOKEN: TOKEN, GH_PROMPT_DISABLED: '1', GH_PAGER: 'cat', NO_COLOR: '1',
     GH_NO_UPDATE_NOTIFIER: '1', GH_NO_EXTENSION_UPDATE_NOTIFIER: '1'
   });
@@ -52,7 +55,10 @@ test('metadata client executes a real isolated child with no inherited admin/deb
   fs.writeFileSync(cfg.cli, `#!/bin/sh
 test "$GH_TOKEN" = '${TOKEN}' || exit 1
 test "$GH_HOST" = github.com || exit 1
-test "$GH_CONFIG_DIR" = "$HOME" || exit 1
+test "$GH_CONFIG_DIR" != "$HOME" || exit 1
+test -d "$XDG_STATE_HOME" || exit 1
+mkdir -p "$XDG_STATE_HOME/gh"
+printf 'DISPOSABLE_DEVICE_ID' > "$XDG_STATE_HOME/gh/device-id"
 test -z "\${GH_DEBUG-}\${GITHUB_TOKEN-}\${HTTP_PROXY-}\${HTTPS_PROXY-}\${GIT_CONFIG_GLOBAL-}" || exit 1
 printf '{"isolated":true}\\n'
 `);
@@ -74,9 +80,8 @@ test('metadata rejects alternate host, repository, ref, run, methods and executa
   assert.equal(calls, 0);
 }));
 
-for (const attack of ['config-populated', 'config-public', 'config-symlink', 'cli-symlink', 'cli-hardlink', 'cli-writable', 'cli-not-executable', 'ancestor-writable', 'wrong-owner'])
+for (const attack of ['config-public', 'config-symlink', 'cli-symlink', 'cli-hardlink', 'cli-writable', 'cli-not-executable', 'ancestor-writable', 'wrong-owner'])
   test('metadata client refuses unsafe installation: ' + attack, () => scenario(async cfg => {
-    if (attack === 'config-populated') fs.writeFileSync(path.join(cfg.config, 'hosts.yml'), 'fixture-admin-profile');
     if (attack === 'config-public') fs.chmodSync(cfg.config, 0o755);
     if (attack === 'config-symlink') { fs.renameSync(cfg.config, cfg.config + '-other'); fs.symlinkSync(cfg.config + '-other', cfg.config); }
     if (attack === 'cli-symlink') { fs.renameSync(cfg.cli, cfg.cli + '-other'); fs.symlinkSync(cfg.cli + '-other', cfg.cli); }
@@ -89,6 +94,19 @@ for (const attack of ['config-populated', 'config-public', 'config-symlink', 'cl
     await assert.rejects(metadataCommand(TOKEN, receipt, { ...cfg, execute: () => { calls++; } })(GH_BINARY, ['api', endpoint]), /UNSAFE_METADATA_CLIENT_PATH/);
     assert.equal(calls, 0);
   }));
+
+test('metadata uses a fresh profile for each GET, preserves unrelated siblings and cleans CLI state after failure',()=>scenario(async cfg=>{
+ const sibling=path.join(cfg.config,'hosts.yml');fs.writeFileSync(sibling,'DISPOSABLE_ADMIN_DO_NOT_READ');
+ const works=[];let n=0;const read=metadataCommand(TOKEN,receipt,{...cfg,execute:(bin,args,opts,cb)=>{
+  const e=opts.env,work=path.dirname(e.HOME);works.push(work);assert.equal(fs.statSync(work).mode&0o777,0o700);
+  for(const p of [e.HOME,e.GH_CONFIG_DIR,e.XDG_STATE_HOME,e.XDG_CACHE_HOME,e.XDG_CONFIG_HOME])assert.equal(fs.statSync(p).mode&0o777,0o700);
+  assert.deepEqual(fs.readdirSync(e.GH_CONFIG_DIR),[]);fs.mkdirSync(e.XDG_STATE_HOME+'/gh');fs.writeFileSync(e.XDG_STATE_HOME+'/gh/device-id','DISPOSABLE');
+  if(++n===2)return cb(Error(TOKEN));cb(null,'{}');
+ }});
+ await read(GH_BINARY,['api',endpoint]);await assert.rejects(read(GH_BINARY,['api','repos/Syst3n/noox/actions/runs/123']),/CI_METADATA_QUERY_FAILED/);
+ assert.equal(new Set(works).size,2);for(const p of works)assert(!fs.existsSync(p));
+ assert.equal(fs.readFileSync(sibling,'utf8'),'DISPOSABLE_ADMIN_DO_NOT_READ');
+}));
 
 test('real child stderr and credential text never escape on failure', () => scenario(async cfg => {
   fs.writeFileSync(cfg.cli, '#!/bin/sh\nprintf "%s" "$GH_TOKEN" >&2\nexit 1\n');

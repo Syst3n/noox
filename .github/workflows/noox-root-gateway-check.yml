@@ -29,16 +29,4 @@ jobs:
         env:
           NOOX_TEST_CI_SSH_PRIVATE_KEY: ${{ secrets.NOOX_TEST_CI_SSH_PRIVATE_KEY }}
           NOOX_TEST_CI_SSH_PUBLIC_FINGERPRINT: ${{ vars.NOOX_TEST_CI_SSH_PUBLIC_FINGERPRINT }}
-        run: |
-          node - <<'NODE'
-          const {deployFromCi}=require('./deploy/test/deploy-from-ci');
-          const {sendGatewayCheck,remoteErrorCode,transportFailure}=require('./deploy/test/send-request');
-          const crypto=require('node:crypto');let verified=0;
-          deployFromCi({mode:'check',check:async(config,nonce,commit)=>{
-            await sendGatewayCheck(config,nonce,commit);verified++;
-            await sendGatewayCheck(config,crypto.randomBytes(16).toString('hex'),commit);verified++;
-          }}).then(r=>console.log(JSON.stringify({...r,readOnlyChallenges:verified}))).catch(e=>{
-            console.error(JSON.stringify({result:'NOOX_TEST_DOUBLE_NONCE_NOT_CONFIRMED',readOnlyChallenges:verified,
-              remoteCode:remoteErrorCode(e.remoteCode),transport:transportFailure(e.transportFailure)}));process.exitCode=1;
-          });
-          NODE
+        run: node deploy/test/deploy-from-ci.js --check

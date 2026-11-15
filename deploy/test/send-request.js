@@ -6,13 +6,15 @@ const { encodeFrame, validateResult, COMMAND } = require('./request-protocol');
 const { DEPLOY_USER } = require('./account-policy');
 const REMOTE_CODES=new Set(['DEPLOY_REQUEST_REJECTED','DEPLOY_CALLER_REJECTED','DEPLOY_RESULT_UNVERIFIED','DEPLOY_REQUEST_FAILED',
  'IMAGE_SIGNATURE_REJECTED','CI_RUN_NOT_APPROVED','CI_METADATA_QUERY_FAILED','DEPLOY_BUSY','TEST_BUSY_OR_UNVERIFIED',
- 'DRAIN_NOT_ACKNOWLEDGED','ROLLBACK_FAILED_LOCK_RETAINED','DEPLOY_GATEWAY_INACTIVE','GATEWAY_CONTEXT_REJECTED','DEPLOY_ACCOUNT_NOT_ISOLATED']);
+ 'DRAIN_NOT_ACKNOWLEDGED','ROLLBACK_FAILED_LOCK_RETAINED','DEPLOY_GATEWAY_INACTIVE','GATEWAY_CONTEXT_REJECTED','DEPLOY_ACCOUNT_NOT_ISOLATED','UNSAFE_METADATA_CLIENT_PATH','SIGNATURE_TRUST_REJECTED','INVALID_TEST_ENV','UNSAFE_RUNTIME_PATH','UNSAFE_TEST_ENV','DOCKER_COMMAND_FAILED','DOCKER_CLIENT_PATH_REJECTED','DOCKER_REGISTRY_TOKEN_REQUIRED','DOCKER_ISOLATION_REJECTED','INVALID_JOURNAL','FOREIGN_DRAIN_MARKER','TEST_NOT_RUNNING','TEST_HEALTH_TIMEOUT']);
 const remoteErrorCode=value=>REMOTE_CODES.has(value)?value:undefined;
 const TRANSPORT_REASONS=new Set(['ssh-authentication','ssh-host-key','ssh-connection','ssh-exit','remote-exit','timeout','process','stdin','response']);
 const transportFailure=value=>value&&TRANSPORT_REASONS.has(value.reason)&&
  (value.exitCode===null||Number.isInteger(value.exitCode)&&value.exitCode>=1&&value.exitCode<=255)&&
  Number.isInteger(value.stdoutBytes)&&value.stdoutBytes>=0&&value.stdoutBytes<=16384&&Number.isInteger(value.stderrBytes)&&value.stderrBytes>=0&&value.stderrBytes<=16384?
- {reason:value.reason,exitCode:value.exitCode,stdoutBytes:value.stdoutBytes,stderrBytes:value.stderrBytes}:undefined;
+ {reason:value.reason,exitCode:value.exitCode,stdoutBytes:value.stdoutBytes,stderrBytes:value.stderrBytes,
+  ...(Array.isArray(value.publicCodeHints)&&value.publicCodeHints.length<=REMOTE_CODES.size&&value.publicCodeHints.every(v=>REMOTE_CODES.has(v))?
+   {publicCodeHints:[...new Set(value.publicCodeHints)]}:{})}:undefined;
 
 function credentialFile(file, privateMode, owner) {
   if (typeof file !== 'string' || !/^\/[A-Za-z0-9_./-]{1,1023}$/.test(file)) throw Error();
@@ -47,7 +49,8 @@ function transport(config, bytes, parse,
     const fail = (remoteCode,details) => {const error=Error('DEPLOY_RESULT_UNVERIFIED');if(REMOTE_CODES.has(remoteCode))error.remoteCode=remoteCode;
       const safe=transportFailure(details);if(safe)error.transportFailure=safe;reject(error)};
     const info=(reason,error,stdout='',stderr='')=>({reason,exitCode:Number.isInteger(error?.code)&&error.code>=1&&error.code<=255?error.code:null,
-      stdoutBytes:Math.min(Buffer.byteLength(typeof stdout==='string'?stdout:''),16384),stderrBytes:Math.min(Buffer.byteLength(typeof stderr==='string'?stderr:''),16384)});
+      stdoutBytes:Math.min(Buffer.byteLength(typeof stdout==='string'?stdout:''),16384),stderrBytes:Math.min(Buffer.byteLength(typeof stderr==='string'?stderr:''),16384),
+      publicCodeHints:typeof stderr==='string'?[...new Set(stderr.split('\n').map(s=>s.replace(/\r$/,'')).filter(s=>REMOTE_CODES.has(s)))]:[]});
     try {
       const child = execute('/usr/bin/ssh', args, {
         env: { PATH: '/usr/bin:/bin', LANG: 'C', LC_ALL: 'C' },
