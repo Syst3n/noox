@@ -164,7 +164,21 @@ function sameOriginMutation(req) {
       (url.protocol === 'https:' || (url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)));
   } catch { return false; }
 }
+// Only the exact, shipped inline Studio code is allowed; injected inline code is blocked.
+const studioHtml = fs.existsSync(path.join(root, 'public/index.html')) ? fs.readFileSync(path.join(root, 'public/index.html'), 'utf8').replace(/\r\n?/g, '\n') : '';
+const inlineHashes = tag => [...studioHtml.matchAll(new RegExp('<' + tag + '(?:\\s[^>]*)?>([\\s\\S]*?)</' + tag + '>', 'gi'))]
+  .filter(match => match[1].trim()).map(match => "'sha256-" + crypto.createHash('sha256').update(match[1]).digest('base64') + "'");
+const contentSecurityPolicy = [
+  "default-src 'none'", "base-uri 'none'", "object-src 'none'", "frame-ancestors 'none'", "form-action 'self'",
+  ["script-src 'self'", ...inlineHashes('script'), 'https://player.twitch.tv/js/embed/v1.js'].join(' '),
+  ["style-src 'self'", ...inlineHashes('style')].join(' '),
+  "style-src-attr 'none'", "connect-src 'self'", "img-src 'self' data:", "font-src 'self'",
+  'frame-src https://player.twitch.tv'
+].join('; ');
 app.use((req, res, next) => {
+  res.set('Content-Security-Policy', contentSecurityPolicy);
+  // Host only: do not enroll MAIN or other subdomains, and do not request preloading.
+  res.set('Strict-Transport-Security', 'max-age=2592000');
   res.set('Cache-Control', 'no-store');
   res.set('X-Content-Type-Options', 'nosniff');
   res.set('X-Frame-Options', 'DENY');
@@ -204,7 +218,8 @@ app.post('/api/auth/login', (req, res, next) => {
       attempt.count++; loginAttempts.set(ip, attempt);
       return res.status(401).json({ error: 'Usuário ou senha inválidos.' });
     }
-    loginAttempts.delete(ip);
+    // A successful login (including a viewer login) must not erase failed attempts.
+    // Entries expire after their existing one-minute window in the first middleware.
     for (const [id, session] of sessions) if (session.expires <= now) sessions.delete(id);
     // Do not let a login fixate an existing browser session.
     sessions.delete(sessionId(req));

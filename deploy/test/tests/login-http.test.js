@@ -8,9 +8,10 @@ const net = require('node:net');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
 const source = path.resolve(__dirname, '../../../noox-docker');
-async function fixture(t) {
+async function fixture(t, { studioCRLF = false } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'noox-login-'));
   for (const name of ['server.js', 'deploy-guard.js', 'public']) fs.cpSync(path.join(source, name), path.join(root, name), { recursive: true });
+  if (studioCRLF) { const file = path.join(root, 'public/index.html'); fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/\r?\n/g, '\r\n')); }
   const holder = net.createServer(); holder.listen(0, '127.0.0.1'); await once(holder, 'listening');
   const port = holder.address().port; await new Promise(r => holder.close(r));
   const base = `http://127.0.0.1:${port}`, password = 'only-a-disposable-password', auth = 'Basic ' + Buffer.from('test:' + password).toString('base64');
@@ -80,4 +81,41 @@ test('session rotates at login and failed login attempts are bounded without exp
   const limited = await c.login(); assert.equal(limited.status, 429); assert(Number(limited.headers.get('retry-after')) > 0);
   assert.equal((await c.call('/api/status', { headers: { Cookie: second } })).status, 200);
   assert(!c.logs().includes(c.password));
+});
+
+test('valid viewer logins cannot reset administrator failures or evade the one-minute limit', async t => {
+  const c = await fixture(t);
+  const admin = await c.login(), adminCookie = admin.headers.get('set-cookie').split(';')[0];
+  assert.equal((await c.call('/api/preview-access', { method: 'POST', headers: { Authorization: c.auth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'fixtureviewer', password: 'disposable-viewer-password' }) })).status, 200);
+  for (let n = 0; n < 10; n++) assert.equal((await c.login({ username: 'test', password: 'disposable-wrong-password' })).status, 401);
+  const viewer = await c.login({ username: 'fixtureviewer', password: 'disposable-viewer-password' });
+  assert.equal(viewer.status, 200); const viewerCookie = viewer.headers.get('set-cookie').split(';')[0];
+  for (let n = 0; n < 10; n++) assert.equal((await c.login({ username: 'test', password: 'disposable-wrong-password' })).status, 401);
+  const blocked = await c.login({ username: 'test', password: 'disposable-wrong-password' });
+  assert.equal(blocked.status, 429); assert(Number(blocked.headers.get('retry-after')) > 0);
+  assert.equal((await c.login(undefined, { 'X-Forwarded-For': '203.0.113.99' })).status, 429, 'untrusted forwarding headers cannot bypass the limiter');
+  // Lockout never revokes a live operator's existing session or root health checks.
+  assert.equal((await c.call('/api/status', { headers: { Cookie: adminCookie } })).status, 200);
+  assert.equal((await c.call('/api/status', { headers: { Cookie: viewerCookie } })).status, 200);
+  assert.equal((await c.call('/api/status', { headers: { Authorization: c.auth } })).status, 200);
+});
+test('CSP restricts execution to shipped Studio hashes and official Twitch resources; HSTS is host only', async t => {
+  // Browsers normalize CRLF before checking hashes, including files checked out on another OS.
+  const c = await fixture(t, { studioCRLF: true }), hash = content => "'sha256-" + require('node:crypto').createHash('sha256').update(content).digest('base64') + "'";
+  const html = fs.readFileSync(path.join(source, 'public/index.html'), 'utf8').replace(/\r\n?/g, '\n');
+  for (const route of ['/login', '/login.js', '/', '/api/status', '/data/secrets.json']) {
+    const response = await c.call(route), policy = response.headers.get('content-security-policy');
+    assert.equal(response.headers.get('strict-transport-security'), 'max-age=2592000');
+    assert(policy); assert(!policy.includes("'unsafe-inline'")); assert(!policy.includes("'unsafe-eval'")); assert(!policy.includes('*'));
+    const rules = Object.fromEntries(policy.split('; ').map(rule => { const [key, ...values] = rule.split(' '); return [key, values]; }));
+    assert.deepEqual(rules['default-src'], ["'none'"]); assert.deepEqual(rules['base-uri'], ["'none'"]);
+    assert.deepEqual(rules['object-src'], ["'none'"]); assert.deepEqual(rules['frame-ancestors'], ["'none'"]);
+    assert.deepEqual(rules['form-action'], ["'self'"]); assert.deepEqual(rules['connect-src'], ["'self'"]);
+    assert.deepEqual(rules['frame-src'], ['https://player.twitch.tv']);
+    assert(rules['script-src'].includes('https://player.twitch.tv/js/embed/v1.js'));
+    for (const match of html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)) if (match[1].trim()) assert(rules['script-src'].includes(hash(match[1])));
+    for (const match of html.matchAll(/<style(?:\s[^>]*)?>([\s\S]*?)<\/style>/gi)) if (match[1].trim()) assert(rules['style-src'].includes(hash(match[1])));
+    assert(!rules['script-src'].includes(hash('window.injected = true')));
+  }
 });
