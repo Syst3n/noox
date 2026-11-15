@@ -6,7 +6,7 @@ const { execFile } = require('node:child_process');
 const BASE = '/opt/noox-test-deploy';
 const GH_RELATIVE = 'tools/gh-2.103.3/bin/gh';
 const GH_BINARY = path.join(BASE, GH_RELATIVE);
-const CONFIG_NAME = 'github-runtime-empty';
+const CONFIG_NAME = 'github-runtime-requests';
 
 function validateMetadataToken(token) {
   if (typeof token !== 'string' || !/^[A-Za-z0-9_.-]{20,2048}$/.test(token))
@@ -29,7 +29,7 @@ function metadataCommand(token, receipt, { base = BASE, owner = 0, execute = exe
     throw Error('INVALID_CI_RECEIPT');
 
   const cli = path.join(base, GH_RELATIVE);
-  const config = path.join(base, CONFIG_NAME);
+  const staging = path.join(base, CONFIG_NAME);
   const endpoints = new Set(['repos/Syst3n/noox/branches/test',
     `repos/Syst3n/noox/actions/runs/${receipt.runId}`]);
 
@@ -43,21 +43,27 @@ function metadataCommand(token, receipt, { base = BASE, owner = 0, execute = exe
         path.join(base, 'tools/gh-2.103.3'), path.join(base, 'tools/gh-2.103.3/bin')])
         trustedPath(dir, owner, true);
       trustedPath(cli, owner, false);
-      trustedPath(config, owner, true, true);
-      if (fs.readdirSync(config).length) throw Error();
+      trustedPath(staging, owner, true, true);
     } catch {
       throw Error('UNSAFE_METADATA_CLIENT_PATH');
     }
 
-    // No inherited auth, debug, proxy, gh config, git config or shell startup.
-    // The caller must supply a short-lived CI token; no token is persisted.
+    // gh 2.103.3 writes an XDG device-id even for --version. Each GET gets
+    // separate HOME/config/state/cache directories; no prior profile is read.
+    const work=fs.mkdtempSync(path.join(staging,'.request-'));try{fs.chmodSync(work,0o700);
+    const dirs={};for(const name of ['home','config','state','cache','xdg']){
+      dirs[name]=path.join(work,name);fs.mkdirSync(dirs[name],{mode:0o700});fs.chmodSync(dirs[name],0o700);
+    }
+    // No inherited auth, debug, proxy, git config or shell startup. Only a
+    // short-lived explicit token is passed to gh, never an admin login.
     const env = {
-      PATH: '/usr/bin:/bin', HOME: config, GH_CONFIG_DIR: config,
+      PATH: '/usr/bin:/bin', HOME: dirs.home, GH_CONFIG_DIR: dirs.config,
+      XDG_STATE_HOME:dirs.state,XDG_CACHE_HOME:dirs.cache,XDG_CONFIG_HOME:dirs.xdg,
       GH_HOST: 'github.com', GH_TOKEN: token, GH_PROMPT_DISABLED: '1',
       GH_PAGER: 'cat', NO_COLOR: '1', GH_NO_UPDATE_NOTIFIER: '1',
       GH_NO_EXTENSION_UPDATE_NOTIFIER: '1'
     };
-    return new Promise((resolve, reject) => {
+    return await new Promise((resolve, reject) => {
       const failed = () => reject(Error('CI_METADATA_QUERY_FAILED'));
       try {
         execute(cli, ['api', '--hostname', 'github.com', '--method', 'GET', args[1]], {
@@ -72,7 +78,7 @@ function metadataCommand(token, receipt, { base = BASE, owner = 0, execute = exe
           } catch { failed(); }
         });
       } catch { failed(); }
-    });
+    });}finally{fs.rmSync(work,{recursive:true,force:true})}
   };
 }
 
