@@ -110,28 +110,102 @@ const saveJson = (file, obj) => {
 };
 const app = express();
 app.disable('x-powered-by');
+// Browser sessions complement the existing Basic API authentication used by the TEST executor.
+const SESSION_COOKIE = '__Host-noox_session';
+const SESSION_MS = 8 * 60 * 60 * 1000;
+const sessions = new Map(), loginAttempts = new Map();
+const digest = value => crypto.createHash('sha256').update(value).digest();
+const credentialsMatch = (user, pass) => {
+  const userMatches = crypto.timingSafeEqual(digest(user), digest(username));
+  const passMatches = crypto.timingSafeEqual(digest(pass), digest(password));
+  return userMatches && passMatches;
+};
+const cookieOptions = { httpOnly: true, secure: true, sameSite: 'strict', path: '/' };
+function sessionId(req) {
+  const match = (req.get('cookie') || '').match(/(?:^|;\s*)__Host-noox_session=([A-Za-z0-9_-]{43})(?:;|$)/);
+  return match ? digest(match[1]).toString('hex') : null;
+}
+function sameOriginMutation(req) {
+  if (req.get('sec-fetch-site') === 'cross-site') return false;
+  const origin = req.get('origin');
+  if (!origin) return true; // Non-browser API clients (including the root health probe).
+  try {
+    const url = new URL(origin);
+    if (url.username || url.password) return false;
+    // The known TEST origin also works when a local reverse proxy rewrites Host.
+    if (url.origin === 'https://test.noox.livesysten.tech') return true;
+    return url.host === req.get('host') &&
+      (url.protocol === 'https:' || (url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)));
+  } catch { return false; }
+}
 app.use((req, res, next) => {
+  res.set('Cache-Control', 'no-store');
+  res.set('X-Content-Type-Options', 'nosniff');
+  res.set('X-Frame-Options', 'DENY');
+  res.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
+for (const [route, file] of [['/login', 'login.html'], ['/login.css', 'login.css'], ['/login.js', 'login.js']]) {
+  app.get(route, (req, res) => res.sendFile(path.join(root, 'public', file)));
+}
+app.post('/api/auth/login', (req, res, next) => {
+  if (!sameOriginMutation(req)) return res.status(403).json({ error: 'Abra o formulário no endereço do painel.' });
+  const ip = req.socket.remoteAddress || 'unknown', now = Date.now();
+  for (const [key, attempt] of loginAttempts) if (attempt.until <= now) loginAttempts.delete(key);
+  const attempt = loginAttempts.get(ip);
+  if (attempt?.count >= 20) {
+    res.set('Retry-After', String(Math.max(1, Math.ceil((attempt.until - now) / 1000))));
+    return res.status(429).json({ error: 'Muitas tentativas. Aguarde um minuto e tente novamente.' });
+  }
+  next();
+}, express.json({ limit: '4kb' }), (req, res) => {
+  const user = req.body?.username, pass = req.body?.password;
+  if (typeof user !== 'string' || typeof pass !== 'string' || user.length > 256 || pass.length > 2048)
+    return res.status(400).json({ error: 'Informe usuário e senha.' });
+  const ip = req.socket.remoteAddress || 'unknown', now = Date.now();
+  if (!credentialsMatch(user, pass)) {
+    if (loginAttempts.size >= 512 && !loginAttempts.has(ip)) loginAttempts.delete(loginAttempts.keys().next().value);
+    const attempt = loginAttempts.get(ip) || { count: 0, until: now + 60000 };
+    attempt.count++; loginAttempts.set(ip, attempt);
+    return res.status(401).json({ error: 'Usuário ou senha inválidos.' });
+  }
+  loginAttempts.delete(ip);
+  for (const [id, expiry] of sessions) if (expiry <= now) sessions.delete(id);
+  // Do not let a login fixate an existing browser session.
+  sessions.delete(sessionId(req));
+  if (sessions.size >= 64) sessions.delete(sessions.keys().next().value);
+  const token = crypto.randomBytes(32).toString('base64url');
+  sessions.set(digest(token).toString('hex'), now + SESSION_MS);
+  res.cookie(SESSION_COOKIE, token, { ...cookieOptions, maxAge: SESSION_MS });
+  res.json({ ok: true });
+}, (err, req, res, next) => {
+  // Never log a JSON parser error: it can contain submitted credential text.
+  res.status(err.type === 'entity.too.large' ? 413 : 400).json({ error: 'Não foi possível ler o formulário. Tente novamente.' });
+});
+app.use((req, res, next) => {
+  const id = sessionId(req), expiry = id && sessions.get(id);
+  if (expiry && expiry <= Date.now()) sessions.delete(id);
+  let authenticated = !!expiry && expiry > Date.now();
   const auth = req.get('authorization') || '';
-  let suppliedUser = '', suppliedPass = '';
-  if (auth.startsWith('Basic ')) {
+  if (!authenticated && auth.startsWith('Basic ')) {
     try {
-      const raw = Buffer.from(auth.slice(6), 'base64').toString('utf8');
-      const colon = raw.indexOf(':');
-      suppliedUser = raw.slice(0, colon);
-      suppliedPass = colon >= 0 ? raw.slice(colon + 1) : '';
+      const raw = Buffer.from(auth.slice(6), 'base64').toString('utf8'), colon = raw.indexOf(':');
+      authenticated = colon >= 0 && credentialsMatch(raw.slice(0, colon), raw.slice(colon + 1));
     } catch {}
   }
-  const safeEq = (a, b) => {
-    const ah = crypto.createHash('sha256').update(a).digest();
-    const bh = crypto.createHash('sha256').update(b).digest();
-    return crypto.timingSafeEqual(ah, bh);
-  };
-  if (!safeEq(suppliedUser, username) || !safeEq(suppliedPass, password)) {
-    res.set('WWW-Authenticate', 'Basic realm="Noox"');
-    return res.status(401).send('Autenticacao necessaria');
+  if (!authenticated) {
+    if (req.method === 'GET' && ['/', '/index.html'].includes(req.path))
+      return res.status(401).sendFile(path.join(root, 'public', 'login.html'));
+    return res.status(401).json({ error: 'Sua sessão terminou. Entre novamente.', loginRequired: true });
   }
-  res.set('Cache-Control', 'no-store');
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && !sameOriginMutation(req))
+    return res.status(403).json({ error: 'Requisição de outra origem recusada.' });
   next();
+});
+app.post('/api/auth/logout', (req, res) => {
+  sessions.delete(sessionId(req));
+  res.clearCookie(SESSION_COOKIE, cookieOptions);
+  res.json({ ok: true });
 });
 app.use(express.json({ limit: '16kb' }));
 app.use((req, res, next) => {

@@ -50,8 +50,8 @@ async function fixture(t, { state = { desired: false, playbackMode: 'loop' }, me
   const port = holder.address().port; await new Promise(r => holder.close(r));
   const auth = 'Basic ' + Buffer.from('test:isolated-test-password').toString('base64');
   let child, logs = '';
-  const call = (route, body, method = 'POST') => fetch(`http://127.0.0.1:${port}/api/${route}`, {
-    method, headers: { Authorization: auth, 'Content-Type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) })
+  const call = (route, body, method = 'POST', extraHeaders = {}) => fetch(`http://127.0.0.1:${port}/api/${route}`, {
+    method, headers: { Authorization: auth, 'Content-Type': 'application/json', ...extraHeaders }, ...(body === undefined ? {} : { body: JSON.stringify(body) })
   });
   const status = async () => (await call('status', undefined, 'GET')).json();
   async function boot() {
@@ -73,6 +73,11 @@ test('start separately, overlap, stop Twitch without stopping YouTube, persist a
   assert.equal((await c.call('destinations/youtube/start')).status, 200);
   await until(async () => (await c.status()).destinations.youtube.running && fs.existsSync(path.join(c.root, 'youtube.json')));
   const youtube = c.record('youtube');
+  const signedIn=await c.call('auth/login',{username:'test',password:'isolated-test-password'});
+  assert.equal(signedIn.status,200);const session=signedIn.headers.get('set-cookie').split(';')[0];
+  assert.equal((await c.call('auth/logout',undefined,'POST',{Cookie:session})).status,200);
+  assert.equal((await c.status()).destinations.youtube.running,true);assert.equal(c.record('youtube').pid,youtube.pid);
+
   const updated=await c.call('twitch-preview',{channel:'https://www.twitch.tv/preview_fixture'});
   assert.equal(updated.status,200);assert.equal((await c.status()).twitchPreviewChannel,'preview_fixture');
   assert.equal((await c.status()).destinations.youtube.running,true);assert.equal(c.saved().desired,true);
