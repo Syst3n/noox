@@ -18,16 +18,19 @@ O diretório antigo e seu device-id são preservados. Não remover `.local` para
 contornar o preflight: o binário voltaria a criá-lo. A correção exige uma nova
 release root versionada e um novo pin do cliente.
 
-Instalado confirmado: 39d57b4c147bbaeee4b96150343657cda80440f8.
-Fonte alvo: 21120c71ecda062e65d2c76334e81c084dc4c308.
+Instalado confirmado: 21120c71ecda062e65d2c76334e81c084dc4c308.
+Anterior preservado: 39d57b4c147bbaeee4b96150343657cda80440f8.
+O proprietário confirmou NOOX_TEST_GATEWAY_UPGRADED sem mudanças de contêiner
+ou dados. O nonce externo também passou:
+https://github.com/Syst3n/noox/actions/runs/43659184507 .
 
 `upgrade-gateway-cache.js` verifica a fonte anterior de 24 arquivos e usa um
 journal separado (`gateway-cache-upgrade.json`), preservando os registros e
 releases anteriores. Desativa o gateway antigo, arquiva seu registro desativado
 e instala o novo; não reinicia contêiner, altera SSH/sudoers global ou grava dados
 da aplicação. O bootstrap confere 24 hashes antes de executar e conserva a fonte
-para retomar/desativar sem GitHub. Não executar a integração em test antes de
-o proprietário confirmar o upgrade e o CI comprovar o nonce do novo runtime.
+para retomar/desativar sem GitHub. O proprietário confirmou o upgrade e o CI comprovou o nonce do novo runtime
+antes da integração em test.
 
 A regressão executa o binário oficial (arquivo do release SHA256
 4c806978ffce1cec70853302a56d70ac6da4f19bae7adca4e1a8ab00633dd91d, binário SHA256
@@ -49,5 +52,6 @@ Comandos administrativos após instalar a fonte alvo:
 /opt/noox-test-deploy/tools/node-v22.23.5-linux-x64/bin/node /opt/noox-test-deploy/runtime-releases/21120c71ecda062e65d2c76334e81c084dc4c308/runtime/root-gateway.js --recover
 ```
 
-Upgrade na VPS, nonce externo novo e primeiro deploy efetivo continuam pendentes.
+O resultado de cada implantação é verificado separadamente no workflow
+noox-deploy-test.yml. Upgrade e nonce não são prova de uma implantação.
 MAIN e a exclusão de backups não fazem parte desta correção.
