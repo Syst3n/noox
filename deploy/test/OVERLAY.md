@@ -1,6 +1,6 @@
 # PNG compartilhado nas lives do TEST
 
-No painel, abra Configurações → Imagem na live. Envie um PNG de até 2 MB e 1024 × 1024 pixels. Escolha um dos quatro cantos e um tamanho máximo entre 10% e 30% do vídeo; salve os ajustes e use Preparar vídeo com PNG. Quando aparecer Pronto, Twitch e YouTube podem ser iniciados separadamente usando a mesma cópia preparada. A transparência e a proporção da imagem são preservadas. A prévia do painel ilustra a posição, sem simular o vídeo original.
+No painel, abra Configurações → Imagem na live. Ao selecionar um PNG de até 2 MB e 1024 × 1024 pixels, a prévia aparece imediatamente no navegador. A seleção não envia nem aplica a imagem à live: use Enviar PNG para salvá-la. Escolha um dos quatro cantos e um tamanho máximo entre 10% e 30% do vídeo; salve os ajustes e use Preparar vídeo com PNG. Quando aparecer Pronto, Twitch e YouTube podem ser iniciados separadamente usando a mesma cópia preparada. A transparência e a proporção da imagem são preservadas. A prévia do painel ilustra a posição, sem simular o vídeo original.
 
 ## Processamento e transmissão
 
