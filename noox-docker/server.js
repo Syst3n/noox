@@ -693,7 +693,7 @@ app.post('/api/overlay', async (req, res, next) => {
   catch (e) { if (e.status) res.status(e.status).json({ error: e.message }); else next(e); }
   finally { release(); }
 });
-const uploadPng = multer({ dest: data, limits: { fileSize: 2 * 1024 * 1024, files: 1, fields: 0, parts: 2 } });
+const uploadPng = multer({ dest: data, limits: { fileSize: 30 * 1024 * 1024, files: 1, fields: 0, parts: 2 } });
 app.post('/api/overlay/image', (req, res, next) => {
   if (!overlayIdle(res)) return;
   const release = guard.mutation(); if (!release) return res.status(503).json({ error: 'Atualização TEST em andamento.' });
@@ -702,12 +702,12 @@ app.post('/api/overlay/image', (req, res, next) => {
     let payload, problem;
     try {
       if (err) throw err;
-      if (!req.file || path.extname(req.file.originalname).toLowerCase() !== '.png') throw Object.assign(new Error('Selecione um PNG de até 2 MB e 1024 × 1024 pixels.'), { status: 400 });
+      if (!req.file || path.extname(req.file.originalname).toLowerCase() !== '.png') throw Object.assign(new Error('Selecione um PNG de até 30 MB e 4096 × 4096 pixels.'), { status: 400 });
       await overlays.upload(req.file.path); payload = { ok: true, ...overlays.status(selectedSource()) };
     } catch (e) { problem = e; }
     finally { if (req.file?.path) await fsp.rm(req.file.path, { force: true }).catch(() => {}); uploading = false; overlayUpload = false; release(); }
     if (problem) {
-      if (problem.status || problem instanceof multer.MulterError) return res.status(problem.status || 400).json({ error: problem.status ? problem.message : 'Envie somente um PNG de até 2 MB.' });
+      if (problem.status || problem instanceof multer.MulterError) return res.status(problem.status || 400).json({ error: problem.status ? problem.message : 'Envie somente um PNG de até 30 MB.' });
       return next(problem);
     }
     res.json(payload);

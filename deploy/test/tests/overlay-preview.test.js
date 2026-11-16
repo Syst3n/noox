@@ -8,12 +8,12 @@ const html = fs.readFileSync(path.resolve(__dirname, '../../../noox-docker/publi
 const start = html.indexOf('let overlayDirty='), end = html.indexOf('const overlaySettings=', start);
 assert(start >= 0 && end > start, 'overlay preview controller is present');
 const until = async condition => { for (let n = 0; n < 50; n++) { if (condition()) return; await new Promise(r => setImmediate(r)); } throw Error('preview callback not reached'); };
-function file({ valid = true, name = 'logo.png' } = {}) {
-  const header = Buffer.alloc(33); if (valid) { Buffer.from('89504e470d0a1a0a', 'hex').copy(header); header.write('IHDR', 12); header.writeUInt32BE(32, 16); header.writeUInt32BE(32, 20); }
-  return { name, size: header.length, slice: () => ({ arrayBuffer: async () => header.buffer.slice(header.byteOffset, header.byteOffset + header.byteLength) }) };
+function file({ valid = true, name = 'logo.png', size = 33, width = 32, height = 32 } = {}) {
+  const header = Buffer.alloc(33); if (valid) { Buffer.from('89504e470d0a1a0a', 'hex').copy(header); header.write('IHDR', 12); header.writeUInt32BE(width, 16); header.writeUInt32BE(height, 20); }
+  return { name, size, slice: () => ({ arrayBuffer: async () => header.buffer.slice(header.byteOffset, header.byteOffset + header.byteLength) }) };
 }
 function fixture() {
-  const elements = new Map(), readers = [], images = []; let network = 0;
+  const elements = new Map(), readers = [], images = [], canvases = []; let network = 0;
   const element = id => {
     if (!elements.has(id)) elements.set(id, { files: [], value: '', checked: false, hidden: false, disabled: false, className: '', textContent: '', attrs: {}, validity: '',
       querySelectorAll: () => [], getAttribute(name) { return this.attrs[name] ?? null; }, removeAttribute(name) { delete this.attrs[name]; },
@@ -31,11 +31,11 @@ function fixture() {
     finish() { this.onload?.(); }
   }
   const currentStatus = { hasVideo: true, overlay: { enabled: false, hasImage: false, position: 'top-right', size: 15, ready: true } };
-  const context = vm.createContext({ $: element, document: { activeElement: null }, currentStatus, busy: false, uploadRequest: false,
+  const context = vm.createContext({ $: element, document: { activeElement: null, createElement(type) { assert.equal(type,'canvas'); const canvas={width:0,height:0,getContext:()=>({drawImage(){}}),toDataURL:()=> 'data:image/png;base64,thumbnail'};canvases.push(canvas);return canvas; } }, currentStatus, busy: false, uploadRequest: false,
     Blob, Uint8Array, DataView, FileReader: Reader, Image, encodeURIComponent, fetch: () => { network++; throw Error('selection must not upload'); } });
   vm.runInContext(html.slice(start, end), context);
   const refresh = () => vm.runInContext('renderOverlay(currentStatus)', context); refresh();
-  return { element, readers, images, currentStatus, refresh, network: () => network,
+  return { element, readers, images, canvases, currentStatus, refresh, network: () => network,
     select(value) { element('overlayFile').files = value ? [value] : []; return element('overlayFile').onchange(); } };
 }
 test('selecting a PNG previews it locally before upload and preserves corner/preview across polling', async () => {
@@ -64,4 +64,19 @@ test('late image decoding from an earlier selection cannot overwrite the newest 
   await until(() => c.images.length === 2); c.images[1].finish(); await second;
   c.images[0].finish(); await first; c.refresh();
   assert.equal(c.element('overlayImage').src, 'data:image/png;base64,new'); assert.equal(c.element('overlayFile').validity, ''); assert.equal(c.network(), 0);
+});
+
+test('preview accepts 10/30 MiB files and 4096-pixel images, using a thumbnail without uploading', async () => {
+  for(const [size,width,height] of [[10*1024**2,32,32],[30*1024**2,4096,2048]]) {
+    const c=fixture(), pending=c.select(file({size,width,height}));await until(()=>c.readers.length===1);c.readers[0].finish('data:image/png;base64,large-original');
+    await until(()=>c.images.length===1);c.images[0].naturalWidth=width;c.images[0].naturalHeight=height;c.images[0].finish();await pending;
+    assert.equal(c.element('overlayUpload').disabled,false);assert.equal(c.element('overlayImage').src,'data:image/png;base64,thumbnail');
+    assert(c.canvases[0].width<=1024&&c.canvases[0].height<=1024);assert.equal(c.network(),0);
+  }
+});
+test('preview rejects PNGs over 30 MiB or 4096 pixels before allocating an image preview', async () => {
+  for(const options of [{size:30*1024**2+1},{width:4097}]) {
+    const c=fixture();await c.select(file(options));assert.equal(c.element('overlayUpload').disabled,true);assert.equal(c.readers.length,0);assert.equal(c.network(),0);
+    assert.match(c.element('overlayStatus').textContent,/30 MB|4096/);
+  }
 });

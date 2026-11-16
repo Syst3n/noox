@@ -1,6 +1,6 @@
 # PNG compartilhado nas lives do TEST
 
-No painel, abra Configurações → Imagem na live. Ao selecionar um PNG de até 2 MB e 1024 × 1024 pixels, a prévia aparece imediatamente no navegador. A seleção não envia nem aplica a imagem à live: use Enviar PNG para salvá-la. Escolha um dos quatro cantos e um tamanho máximo entre 10% e 30% do vídeo; salve os ajustes e use Preparar vídeo com PNG. Quando aparecer Pronto, Twitch e YouTube podem ser iniciados separadamente usando a mesma cópia preparada. A transparência e a proporção da imagem são preservadas. A prévia do painel ilustra a posição, sem simular o vídeo original.
+No painel, abra Configurações → Imagem na live. Ao selecionar um PNG de até 30 MB e 4096 × 4096 pixels, a prévia aparece imediatamente no navegador. A seleção não envia nem aplica a imagem à live: use Enviar PNG para salvá-la. Escolha um dos quatro cantos e um tamanho máximo entre 10% e 30% do vídeo; salve os ajustes e use Preparar vídeo com PNG. Quando aparecer Pronto, Twitch e YouTube podem ser iniciados separadamente usando a mesma cópia preparada. A transparência e a proporção da imagem são preservadas. A prévia do painel ilustra a posição, sem simular o vídeo original.
 
 ## Processamento e transmissão
 
@@ -16,7 +16,7 @@ Configuração em data/overlay.json; PNGs normalizados e cópia derivada em data
 
 A preparação pode ser cancelada no painel, inclusive enquanto o TEST está marcado para atualização. Durante a preparação, o guard mantém o TEST ocupado para impedir substituição do contêiner. Reiniciar encerra o trabalho parcial; uma cópia já preparada permanece disponível. O módulo verifica espaço livre antes e durante o trabalho, reserva 512 MB, limita o resultado a 8 GiB e encerra trabalhos acima de 24 horas. O progresso permanece abaixo de 100% até a validação e publicação do resultado.
 
-PNGs são conferidos por assinatura e dimensões e decodificados/normalizados com formato e protocolos de arquivo restritos, sem metadados de origem. O visitante vê a configuração e a imagem, mas não pode enviar, configurar, preparar ou cancelar. Todas as mutações mantêm autenticação e proteção de origem.
+PNGs de até 30 MB e 4096 × 4096 pixels são conferidos por assinatura e dimensões e decodificados/normalizados com formato e protocolos de arquivo restritos, sem metadados de origem. A cópia normalizada cabe em 1024 × 1024 pixels, preserva a proporção e a transparência e não amplia imagens pequenas. O Node lê apenas os 33 bytes de cabeçalho da entrada; a prévia local também usa uma miniatura para arquivos grandes. O visitante vê a configuração e a imagem, mas não pode enviar, configurar, preparar ou cancelar. Todas as mutações mantêm autenticação e proteção de origem.
 
 ## Validação
 
