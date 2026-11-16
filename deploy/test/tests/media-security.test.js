@@ -11,7 +11,7 @@ const { once } = require('node:events');
 const source = path.resolve(__dirname, '../../../noox-docker');
 async function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'noox-media-security-'));
-  for (const name of ['server.js', 'deploy-guard.js', 'public']) fs.cpSync(path.join(source, name), path.join(root, name), { recursive: true });
+  for (const name of ['server.js', 'deploy-guard.js', 'overlay.js', 'public']) fs.cpSync(path.join(source, name), path.join(root, name), { recursive: true });
   const media = path.join(root, 'sample.mp4'), disguised = path.join(root, 'disguised.mp4');
   for (const [file, format] of [[media, 'mp4'], [disguised, 'matroska']]) execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=blue:s=160x90:r=30', '-t', '1', '-c:v', 'libx264', '-threads', '1', '-pix_fmt', 'yuv420p', '-f', format, '-y', file]);
   const holder = net.createServer(); holder.listen(0, '127.0.0.1'); await once(holder, 'listening'); const port = holder.address().port; await new Promise(r => holder.close(r));

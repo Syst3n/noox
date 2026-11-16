@@ -67,7 +67,7 @@ async function restored(cfg,io,expected=cfg.previous) {
 (async()=>{
  try {
   const context=path.join(root,'context');fs.mkdirSync(path.join(context,'app'),{recursive:true});
-  for(const file of ['server.js','deploy-guard.js','public','node_modules'])fs.cpSync(path.join(source,file),path.join(context,'app',file),{recursive:true});
+  for(const file of ['server.js','deploy-guard.js','overlay.js','public','node_modules'])fs.cpSync(path.join(source,file),path.join(context,'app',file),{recursive:true});
   fs.mkdirSync(path.join(context,'app/data'));
   fs.writeFileSync(path.join(context,'Dockerfile'),`FROM node:22-bookworm-slim\nWORKDIR /app\nCOPY --chown=1000:1000 app /app\nUSER 1000:1000\nENV NOOX_BIND=127.0.0.1 PORT=3000\nCMD ["node","server.js"]\n`);
   const images={executorVersion:version};
