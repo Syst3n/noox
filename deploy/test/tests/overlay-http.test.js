@@ -47,7 +47,7 @@ test('PNG is optional by default; malformed images and settings are rejected wit
   const c = await fixture(t), before = crypto.createHash('sha256').update(fs.readFileSync(c.video)).digest('hex');
   assert.equal((await c.status()).overlay.enabled, false); assert.equal((await c.status()).overlay.ready, true);
   assert.equal((await c.upload(Buffer.from('<svg>not a PNG</svg>'))).status, 400);
-  assert.equal((await c.upload(Buffer.alloc(2 * 1024 ** 2 + 1))).status, 400);
+  assert.equal((await c.upload(Buffer.alloc(30 * 1024 ** 2 + 1))).status, 400);
   const forged = fs.readFileSync(c.png); forged.writeUInt32BE(9000, 16); assert.equal((await c.upload(forged)).status, 400);
   assert.equal((await c.configure({ size: 99 })).status, 400); assert.equal((await c.configure({ position: '../../outside' })).status, 400);
   assert.equal((await c.status()).overlay.enabled, false);
@@ -111,4 +111,31 @@ test('viewer can see PNG configuration/image while upload, preparation, cancella
   for (const route of ['/api/overlay', '/api/overlay/image']) assert.equal((await c.call(route, { admin: false, headers })).status, 200);
   for (const route of ['/api/overlay', '/api/overlay/image', '/api/overlay/prepare', '/api/overlay/cancel']) assert.equal((await c.call(route, { admin: false, headers, method: 'POST' })).status, 403);
   assert.equal((await c.call('/api/overlay/image', { admin: false })).status, 401);
+});
+
+function paddedPng(base, totalBytes) {
+  const length = totalBytes - base.length - 12, chunk = Buffer.alloc(length + 12);
+  assert(length > 0); chunk.writeUInt32BE(length, 0); chunk.write('npAD', 4);
+  const table = Array.from({length:256}, (_, n) => { let value=n;for(let bit=0;bit<8;bit++)value=value&1?0xedb88320^(value>>>1):value>>>1;return value>>>0; });
+  let crc=0xffffffff;for(let i=4;i<chunk.length-4;i++)crc=table[(crc^chunk[i])&255]^(crc>>>8);
+  chunk.writeUInt32BE((crc^0xffffffff)>>>0,chunk.length-4);
+  return Buffer.concat([base.subarray(0,base.length-12),chunk,base.subarray(base.length-12)],totalBytes);
+}
+test('PNG uploads accept 10 MiB and exactly 30 MiB, strip ancillary padding and keep small logos at original dimensions', async t => {
+  const c=await fixture(t), base=fs.readFileSync(c.png);
+  for(const mb of [10,30]) {
+    const response=await c.upload(paddedPng(base,mb*1024**2));assert.equal(response.status,200,await response.text());
+    const stored=Buffer.from(await(await c.call('/api/overlay/image')).arrayBuffer());
+    assert(stored.length<1024**2);assert.equal(stored.readUInt32BE(16),32);assert.equal(stored.readUInt32BE(20),32);
+  }
+});
+test('4096-pixel PNG is normalized to a bounded transparent image for live use', async t => {
+  const c=await fixture(t), file=path.join(c.root,'large-logo.png');
+  execFileSync(c.real,['-hide_banner','-loglevel','error','-filter_threads','1','-f','lavfi','-i','color=c=red@0.5:s=4096x2048:r=1,format=rgba,format=rgba64be','-frames:v','1','-c:v','png','-threads','1','-y',file]);
+  const response=await c.upload(fs.readFileSync(file));assert.equal(response.status,200,await response.text());
+  const stored=Buffer.from(await(await c.call('/api/overlay/image')).arrayBuffer());
+  assert.equal(stored.readUInt32BE(16),1024);assert.equal(stored.readUInt32BE(20),512);
+  const normalized=path.join(c.root,'normalized.png');fs.writeFileSync(normalized,stored);
+  const rgba=execFileSync(c.real,['-hide_banner','-loglevel','error','-threads','1','-f','png_pipe','-i',normalized,'-frames:v','1','-f','rawvideo','-pix_fmt','rgba','-threads','1','pipe:1'],{maxBuffer:3*1024**2});
+  assert(rgba[3]>100&&rgba[3]<150,'transparency survives normalization');
 });

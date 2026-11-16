@@ -111,14 +111,18 @@ module.exports = function createOverlay({ data, saveJson, probe, log }) {
   }
   function upload(file) {
     return startTask('image', async job => {
-      const bytes = await fsp.readFile(file);
-      if (bytes.length < 33 || bytes.length > 2 * 1024 ** 2 || bytes.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a' || bytes.toString('ascii', 12, 16) !== 'IHDR') throw failure('Envie um arquivo PNG válido de até 2 MB.');
+      // Read only the header in Node; large uploads remain on disk for bounded decoding.
+      const input = await fsp.open(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+      const bytes = Buffer.alloc(33); let size, read;
+      try { size = (await input.stat()).size; read = (await input.read(bytes, 0, 33, 0)).bytesRead; }
+      finally { await input.close(); }
+      if (read < 33 || size > 30 * 1024 ** 2 || bytes.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a' || bytes.toString('ascii', 12, 16) !== 'IHDR') throw failure('Envie um arquivo PNG válido de até 30 MB.');
       const width = bytes.readUInt32BE(16), height = bytes.readUInt32BE(20);
-      if (!width || !height || width > 1024 || height > 1024) throw failure('O PNG deve ter no máximo 1024 × 1024 pixels.');
+      if (!width || !height || width > 4096 || height > 4096) throw failure('O PNG deve ter no máximo 4096 × 4096 pixels.');
       await ensureSpace(16 * 1024 ** 2);
       const tmp = path.join(directory, '.work-' + crypto.randomUUID() + '.png');
       try {
-        await run(['-threads', '1', '-protocol_whitelist', 'file,pipe', '-f', 'png_pipe', '-i', file, '-frames:v', '1', '-vf', 'format=rgba', '-map_metadata', '-1', '-threads', '1', '-c:v', 'png', '-f', 'image2', '-update', '1', tmp], job, tmp);
+        await run(['-threads', '1', '-protocol_whitelist', 'file,pipe', '-f', 'png_pipe', '-i', file, '-frames:v', '1', '-vf', "scale=w='min(iw,1024)':h='min(ih,1024)':force_original_aspect_ratio=decrease,format=rgba", '-map_metadata', '-1', '-threads', '1', '-c:v', 'png', '-f', 'image2', '-update', '1', tmp], job, tmp);
         await fsp.chmod(tmp, 0o600);
         const image = await fsp.readFile(tmp); if (image.length > 5 * 1024 ** 2) throw failure('O PNG é muito grande após a validação.');
         const imageHash = hash(image); await fsp.rename(tmp, path.join(directory, 'logo-' + imageHash + '.png'));
