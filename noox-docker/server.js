@@ -95,6 +95,7 @@ function selectedPath() {
 function selectedExists() { const p = selectedPath(); return !!p && fileSize(p) !== null; }
 let stopping = false;
 let uploading = false;
+let overlayUpload = false;
 let libraryUpdating = false;
 let settingsUpdating = false;
 let logLines = [];
@@ -121,6 +122,11 @@ const saveJson = (file, obj) => {
   writes.set(file, pending);
   return pending;
 };
+const overlays = require('./overlay')({ data, saveJson, probe, log });
+function selectedSource() {
+  const file = selectedPath(); if (!file) return null;
+  try { const info = fs.statSync(file); return info.isFile() ? { id: selectedId(), path: file, size: info.size, mtimeMs: info.mtimeMs } : null; } catch { return null; }
+}
 const app = express();
 app.disable('x-powered-by');
 // Browser sessions complement the existing Basic API authentication used by the TEST executor.
@@ -266,7 +272,7 @@ app.use((req, res, next) => {
   if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && !sameOriginMutation(req))
     return res.status(403).json({ error: 'Requisição de outra origem recusada.' });
   if (req.accessRole === 'viewer') {
-    const allowed = (req.method === 'GET' && ['/', '/index.html', '/preview', '/twitch-preview.js', '/api/preview', '/api/status', '/api/metrics', '/api/videos', '/api/preview-access'].includes(req.path)) ||
+    const allowed = (req.method === 'GET' && ['/', '/index.html', '/preview', '/twitch-preview.js', '/api/preview', '/api/status', '/api/metrics', '/api/videos', '/api/preview-access', '/api/overlay', '/api/overlay/image'].includes(req.path)) ||
       (req.method === 'POST' && req.path === '/api/auth/logout');
     if (!allowed) return res.status(403).json({ error: 'Acesso somente de visualização.' });
   }
@@ -279,6 +285,8 @@ app.post('/api/auth/logout', (req, res) => {
   res.clearCookie(SESSION_COOKIE, cookieOptions);
   res.json({ ok: true });
 });
+// Cancellation, like logout, only releases work and remains available while draining.
+app.post('/api/overlay/cancel', (req, res) => { overlays.cancel(); res.status(202).json({ ok: true }); });
 app.use(express.json({ limit: '16kb' }));
 app.use((req, res, next) => {
   if (req.method !== 'GET') {
@@ -320,7 +328,7 @@ const upload = multer({ dest: data, limits: { fileSize: 8 * 1024 * 1024 * 1024, 
 
 function probe(file) {
   return new Promise(resolve => {
-    const p = spawn('ffprobe', ['-v', 'error', '-protocol_whitelist', 'file,pipe', '-f', 'mov', '-enable_drefs', '0', '-use_absolute_path', '0', '-show_entries', 'stream=codec_type,codec_name,width,height,avg_frame_rate,bit_rate', '-of', 'json', file]);
+    const p = spawn('ffprobe', ['-v', 'error', '-protocol_whitelist', 'file,pipe', '-f', 'mov', '-enable_drefs', '0', '-use_absolute_path', '0', '-show_entries', 'format=duration:stream=codec_type,codec_name,width,height,avg_frame_rate,bit_rate', '-of', 'json', file]);
     let out = '';
     const timer = setTimeout(() => { p.kill('SIGKILL'); resolve(null); }, 8000);
     p.stdout.on('data', d => { out += d; if (out.length > 1024 * 1024) { p.kill('SIGKILL'); resolve(null); } });
@@ -328,8 +336,8 @@ function probe(file) {
     p.on('close', code => {
       clearTimeout(timer);
       try {
-        const streams = JSON.parse(out).streams || [];
-        resolve(code === 0 && streams.some(s => s.codec_type === 'video') ? { hasAudio: streams.some(s => s.codec_type === 'audio'), video: streams.find(s => s.codec_type === 'video'), audio: streams.find(s => s.codec_type === 'audio') } : null);
+        const result = JSON.parse(out), streams = result.streams || [], duration = Number(result.format?.duration);
+        resolve(code === 0 && streams.some(s => s.codec_type === 'video') ? { duration: Number.isFinite(duration) && duration > 0 ? duration : null, hasAudio: streams.some(s => s.codec_type === 'audio'), video: streams.find(s => s.codec_type === 'video'), audio: streams.find(s => s.codec_type === 'audio') } : null);
       } catch { resolve(null); }
     });
   });
@@ -349,7 +357,7 @@ async function startStream(id) {
   stream.starting = true;
   try {
     if (!selectedExists()) throw new Error('Selecione um MP4 válido antes de iniciar.');
-    const activeVideoPath = selectedPath();
+    const activeVideoPath = overlays.playback(selectedSource());
     if (!hasKey(id)) throw new Error(`Configure a chave de transmissão do ${platform.name}.`);
     const meta = await probe(activeVideoPath);
     if (!meta) throw new Error('O MP4 não possui vídeo válido.');
@@ -482,10 +490,10 @@ app.get('/api/status', (req, res) => {
   const destinations = Object.fromEntries(Object.keys(platforms).map(id => [id, destinationStatus(id)]));
   const active = Object.values(destinations).filter(s => s.running);
   res.json({ deployGuardVersion: process.env.NOOX_DEPLOY_MARKER ? 1 : 0, draining: guard.blocked(),
-    drainReady: guard.ready({ desired: state.desired, child: anyChild(), uploading }),
+    drainReady: guard.ready({ desired: state.desired, child: anyChild(), uploading: uploading || overlays.busy }),
     playbackMode: playbackMode(), running: active.length > 0, desired: state.desired,
     hasVideo: selectedExists(), hasKey: hasKey('twitch'), startedAt: active.length ? Math.min(...active.map(s => s.startedAt)) : null,
-    uploading, lastError: Object.values(destinations).map(s => s.lastError).filter(Boolean).join(' • '),
+    uploading: uploading || overlays.busy, overlay: overlays.status(selectedSource()), lastError: Object.values(destinations).map(s => s.lastError).filter(Boolean).join(' • '),
     destinations, readOnly: req.accessRole === 'viewer', twitchPreviewChannel: twitchPreviewChannel(), logs: logLines.slice(-15) });
 });
 app.post('/api/twitch-preview', async (req, res, next) => {
@@ -543,8 +551,10 @@ function control(operation, legacyId) {
           try { await saveJson(secretsPath, secrets); }
           catch (e) { secrets[platform.key] = previous; throw e; }
         } else if (operation === 'start') {
+          if (overlays.busy || overlayUpload) return res.status(409).json({ error: 'Aguarde a preparação ou envio do PNG.' });
           if (libraryUpdating) return res.status(409).json({ error: 'Aguarde a atualização da biblioteca.' });
           if (!selectedExists()) return res.status(400).json({ error: 'Selecione um MP4 primeiro.' });
+          try { overlays.playback(selectedSource()); } catch (e) { return res.status(409).json({ error: e.message }); }
           if (!hasKey(id)) return res.status(400).json({ error: `Configure sua chave do ${platform.name}.` });
           if (!desired(id)) {
             setDesired(id, true);
@@ -580,7 +590,7 @@ app.get('/api/videos', (req, res) => res.json({
 }));
 app.post('/api/videos/select', async (req, res, next) => {
   if (libraryUpdating) return res.status(409).json({ error: 'Aguarde a atualização da biblioteca.' });
-  if (state.desired || anyChild() || uploading) return res.status(409).json({ error: 'Pare a live antes de trocar o vídeo.' });
+  if (state.desired || anyChild() || uploading || overlays.busy) return res.status(409).json({ error: 'Pare a live antes de trocar o vídeo.' });
   const id = req.body?.id;
   const target = typeof id === 'string' && storedVideos().find(v => v.id === id);
   if (!target) return res.status(404).json({ error: 'Vídeo não encontrado.' });
@@ -597,7 +607,7 @@ app.post('/api/videos/select', async (req, res, next) => {
   finally { libraryUpdating = false; release(); }
 });
 app.delete('/api/videos/:id', async (req, res, next) => {
-  if (libraryUpdating || uploading) return res.status(409).json({ error: 'Aguarde a atualização da biblioteca ou o término do upload.' });
+  if (libraryUpdating || uploading || overlays.busy) return res.status(409).json({ error: 'Aguarde a atualização da biblioteca ou o término do upload.' });
   const id = req.params.id;
   if (id === selectedId()) return res.status(409).json({ error: 'Selecione outro vídeo antes de excluir o atual.' });
   const target = storedVideos().find(v => v.id === id);
@@ -620,7 +630,7 @@ app.delete('/api/videos/:id', async (req, res, next) => {
   finally { libraryUpdating = false; release(); }
 });
 app.post('/api/upload', (req, res) => {
-  if (uploading || libraryUpdating) return res.status(409).json({ error: 'Aguarde o upload ou a atualização da biblioteca em andamento.' });
+  if (uploading || libraryUpdating || overlays.busy) return res.status(409).json({ error: 'Aguarde o upload ou a atualização da biblioteca em andamento.' });
   uploading = true;
   upload.single('video')(req, res, async err => {
     try {
@@ -661,6 +671,56 @@ app.post('/api/upload', (req, res) => {
     } finally { uploading = false; }
   });
 });
+function overlayIdle(res) {
+  if (state.desired || anyChild() || Object.values(streams).some(stream => stream.starting)) {
+    res.status(409).json({ error: 'Pare as transmissões do TEST antes de alterar a imagem.' }); return false;
+  }
+  if (uploading || libraryUpdating || overlays.busy) {
+    res.status(409).json({ error: 'Aguarde o envio ou a preparação em andamento.' }); return false;
+  }
+  return true;
+}
+app.get('/api/overlay', (req, res) => res.json(overlays.status(selectedSource())));
+app.get('/api/overlay/image', (req, res) => {
+  const image = overlays.imagePath();
+  if (!image) return res.status(404).json({ error: 'Nenhum PNG enviado.' });
+  res.type('png').sendFile(image);
+});
+app.post('/api/overlay', async (req, res, next) => {
+  if (!overlayIdle(res)) return;
+  const release = guard.mutation(); if (!release) return res.status(503).json({ error: 'Atualização TEST em andamento.' });
+  try { await overlays.configure(req.body); res.json({ ok: true, ...overlays.status(selectedSource()) }); }
+  catch (e) { if (e.status) res.status(e.status).json({ error: e.message }); else next(e); }
+  finally { release(); }
+});
+const uploadPng = multer({ dest: data, limits: { fileSize: 2 * 1024 * 1024, files: 1, fields: 0, parts: 2 } });
+app.post('/api/overlay/image', (req, res, next) => {
+  if (!overlayIdle(res)) return;
+  const release = guard.mutation(); if (!release) return res.status(503).json({ error: 'Atualização TEST em andamento.' });
+  uploading = true; overlayUpload = true;
+  uploadPng.single('image')(req, res, async err => {
+    let payload, problem;
+    try {
+      if (err) throw err;
+      if (!req.file || path.extname(req.file.originalname).toLowerCase() !== '.png') throw Object.assign(new Error('Selecione um PNG de até 2 MB e 1024 × 1024 pixels.'), { status: 400 });
+      await overlays.upload(req.file.path); payload = { ok: true, ...overlays.status(selectedSource()) };
+    } catch (e) { problem = e; }
+    finally { if (req.file?.path) await fsp.rm(req.file.path, { force: true }).catch(() => {}); uploading = false; overlayUpload = false; release(); }
+    if (problem) {
+      if (problem.status || problem instanceof multer.MulterError) return res.status(problem.status || 400).json({ error: problem.status ? problem.message : 'Envie somente um PNG de até 2 MB.' });
+      return next(problem);
+    }
+    res.json(payload);
+  });
+});
+app.post('/api/overlay/prepare', (req, res, next) => {
+  if (!overlayIdle(res)) return;
+  const release = guard.mutation(); if (!release) return res.status(503).json({ error: 'Atualização TEST em andamento.' });
+  try {
+    overlays.prepare(selectedSource()).catch(() => {}).finally(release);
+    res.status(202).json({ ok: true, ...overlays.status(selectedSource()) });
+  } catch (e) { release(); if (e.status) res.status(e.status).json({ error: e.message }); else next(e); }
+});
 app.use((err, req, res, next) => { log('HTTP: falha ao processar a requisição.'); res.status(err.type === 'entity.too.large' ? 413 : err.type === 'entity.parse.failed' ? 400 : 500).json({ error: 'Não foi possível processar a requisição.' }); });
 const server = app.listen(port, process.env.NOOX_BIND || '127.0.0.1', () => {
   log(`Noox escutando somente em 127.0.0.1:${port}.`);
@@ -673,5 +733,9 @@ setInterval(() => {
     stopChild('twitch');
   }
 }, 60000).unref();
-process.on('SIGTERM', () => { stopping = true; for (const id of Object.keys(platforms)) stopChild(id); server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 5000).unref(); });
+process.once('SIGTERM', () => {
+  stopping = true; for (const id of Object.keys(platforms)) stopChild(id);
+  const timeout = setTimeout(() => process.exit(0), 5000); timeout.unref();
+  Promise.all([new Promise(resolve => server.close(resolve)), overlays.shutdown()]).then(() => process.exit(0), () => process.exit(1));
+});
 

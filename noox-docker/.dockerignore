@@ -4,5 +4,6 @@
 !package-lock.json
 !server.js
 !deploy-guard.js
+!overlay.js
 !public/
 !public/**

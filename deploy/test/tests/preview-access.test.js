@@ -10,7 +10,7 @@ const { once } = require('node:events');
 const source = path.resolve(__dirname, '../../../noox-docker');
 async function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'noox-preview-access-'));
-  for (const name of ['server.js', 'deploy-guard.js', 'public']) fs.cpSync(path.join(source, name), path.join(root, name), { recursive: true });
+  for (const name of ['server.js', 'deploy-guard.js', 'overlay.js', 'public']) fs.cpSync(path.join(source, name), path.join(root, name), { recursive: true });
   const marker = path.join(root, 'draining');
   const holder = net.createServer(); holder.listen(0, '127.0.0.1'); await once(holder, 'listening'); const port = holder.address().port; await new Promise(r => holder.close(r));
   const base = `http://127.0.0.1:${port}`, auth = 'Basic ' + Buffer.from('admin:disposable-admin-password').toString('base64'); let child;

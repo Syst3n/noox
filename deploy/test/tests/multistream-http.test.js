@@ -19,7 +19,7 @@ async function fixture(t, { state = { desired: false, playbackMode: 'loop' }, me
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'noox-multistream-'));
   const data = path.join(root, 'data'), bin = path.join(root, 'bin'), marker = path.join(root, 'draining');
   fs.mkdirSync(data); fs.mkdirSync(bin); fs.mkdirSync(path.join(root, 'public'));
-  for (const name of ['server.js', 'deploy-guard.js']) fs.copyFileSync(path.join(source, name), path.join(root, name));
+  for (const name of ['server.js', 'deploy-guard.js', 'overlay.js']) fs.copyFileSync(path.join(source, name), path.join(root, name));
   fs.writeFileSync(path.join(data, 'state.json'), JSON.stringify(state));
   fs.writeFileSync(path.join(data, 'secrets.json'), JSON.stringify({ streamKey: keys.twitch, youtubeStreamKey: keys.youtube }));
   fs.writeFileSync(path.join(data, 'video.mp4'), 'DISPOSABLE_MEDIA');

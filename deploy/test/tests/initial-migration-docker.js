@@ -41,7 +41,7 @@ function unchanged(cfg){assert.equal(dataBytes(cfg),cfg.dataBytes);
 (async()=>{
  try{
   const context=path.join(root,'context');fs.mkdirSync(path.join(context,'app'),{recursive:true});
-  for(const file of ['server.js','deploy-guard.js','public','node_modules'])fs.cpSync(path.join(source,file),path.join(context,'app',file),{recursive:true});
+  for(const file of ['server.js','deploy-guard.js','overlay.js','public','node_modules'])fs.cpSync(path.join(source,file),path.join(context,'app',file),{recursive:true});
   fs.mkdirSync(path.join(context,'app/data'));fs.writeFileSync(path.join(context,'Dockerfile'),'FROM node:22-bookworm-slim\nWORKDIR /app\nCOPY --chown=1000:1000 app /app\nUSER node\nENV NOOX_BIND=127.0.0.1 PORT=3000\nCMD ["node","server.js"]\n');
   const images={};for(const [key,sha] of [['oldImage','a'.repeat(40)],['newImage','b'.repeat(40)]]){
    const tag='noox-codex-initial-'+suite+':'+key;tags.push(tag);cli(['image','build','--network','none','--pull=false','--label',`${label}=${suite}`,'--label','org.opencontainers.image.revision='+sha,'--tag',tag,context]);

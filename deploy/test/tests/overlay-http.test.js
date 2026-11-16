@@ -1,0 +1,114 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const net = require('node:net');
+const crypto = require('node:crypto');
+const { spawn, execFileSync } = require('node:child_process');
+const { once } = require('node:events');
+const source = path.resolve(__dirname, '../../../noox-docker');
+const pause = ms => new Promise(r => setTimeout(r, ms));
+async function until(fn, timeout = 15000) { const end = Date.now() + timeout; do { const value = await fn(); if (value) return value; await pause(30); } while (Date.now() < end); throw Error('overlay condition timeout'); }
+async function fixture(t, { duration = 1, width = 160, height = 90 } = {}) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'noox-overlay-http-')), data = path.join(root, 'data'), bin = path.join(root, 'bin'), marker = path.join(root, 'draining');
+  fs.mkdirSync(data); fs.mkdirSync(bin);
+  for (const file of ['server.js', 'deploy-guard.js', 'overlay.js', 'public']) fs.cpSync(path.join(source, file), path.join(root, file), { recursive: true });
+  fs.writeFileSync(path.join(data, 'state.json'), JSON.stringify({ desired: false }));
+  fs.writeFileSync(path.join(data, 'secrets.json'), JSON.stringify({ streamKey: 'live_DisposableOverlayFixture123456789', youtubeStreamKey: 'disposable-youtube-overlay-key' }));
+  const real = execFileSync('which', ['ffmpeg'], { encoding: 'utf8' }).trim(), video = path.join(data, 'video.mp4'), png = path.join(root, 'logo.png');
+  execFileSync(real, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', `color=c=blue:s=${width}x${height}:r=30`, '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000', '-t', String(duration), '-c:v', 'libx264', '-threads', '1', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-y', video]);
+  execFileSync(real, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=red@0.5:s=32x32,format=rgba', '-frames:v', '1', '-c:v', 'png', '-threads', '1', '-y', png]);
+  const fake = path.join(root, 'stream.cjs');
+  fs.writeFileSync(fake, `const fs=require('fs'),path=require('path'),args=process.argv.slice(2),id=args.at(-1).includes('youtube.com')?'youtube':'twitch';fs.writeFileSync(path.join(${JSON.stringify(root)},id+'.json'),JSON.stringify({args,pid:process.pid}));setInterval(()=>{},1000);process.on('SIGTERM',()=>process.exit(0));`);
+  const shell = value => "'" + value.replaceAll("'", "'\\''") + "'";
+  fs.writeFileSync(path.join(bin, 'ffmpeg'), `#!/bin/sh\nfor last; do :; done\ncase "$last" in rtmp://*|rtmps://*) exec ${shell(process.execPath)} ${shell(fake)} "$@";; esac\ncase "$last" in *.mp4) printf '%s' "$$" > ${shell(path.join(root, 'render.started'))};; esac\nexec ${shell(real)} "$@"\n`, { mode: 0o700 });
+  fs.writeFileSync(path.join(root, 'fault.cjs'), `const fs=require('fs'),p=require('path'),f=require('fs/promises'),rename=f.rename;f.rename=async function(a,b){if(p.basename(b)==='overlay.json'&&fs.existsSync(p.join(__dirname,'fail-config')))throw Object.assign(Error('PRIVATE_STORAGE_FAILURE'),{code:'EIO'});return rename.call(this,a,b)};`);
+  const holder = net.createServer(); holder.listen(0, '127.0.0.1'); await once(holder, 'listening'); const port = holder.address().port; await new Promise(r => holder.close(r));
+  const auth = 'Basic ' + Buffer.from('fixture:disposable-overlay-password').toString('base64'); let child;
+  const call = (route, { admin = true, ...opts } = {}) => fetch(`http://127.0.0.1:${port}${route}`, { ...opts, headers: { ...(admin ? { Authorization: auth } : {}), ...opts.headers }, signal: AbortSignal.timeout(20000) });
+  const json = body => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const status = async () => (await call('/api/status')).json();
+  async function boot() {
+    child = spawn(process.execPath, ['--require', path.join(root, 'fault.cjs'), path.join(root, 'server.js')], { env: { PATH: bin + ':' + process.env.PATH, NODE_PATH: path.join(source, 'node_modules'), NOOX_USER: 'fixture', NOOX_PASSWORD: 'disposable-overlay-password', NOOX_DEPLOY_MARKER: marker, NOOX_BIND: '127.0.0.1', PORT: String(port) }, stdio: 'ignore' });
+    await until(async () => { try { return (await call('/api/status')).ok; } catch { return false; } });
+  }
+  async function stop() { if (child?.exitCode === null) { const done = once(child, 'exit'); child.kill('SIGTERM'); await done; } }
+  t.after(async () => { await stop(); fs.rmSync(root, { recursive: true, force: true }); });
+  await boot();
+  const upload = async (bytes = fs.readFileSync(png), name = 'logo.png') => { const body = new FormData(); body.append('image', new Blob([bytes], { type: 'image/png' }), name); return call('/api/overlay/image', { method: 'POST', body }); };
+  const configure = body => call('/api/overlay', json({ enabled: true, position: 'top-right', size: 30, ...body }));
+  const prepare = async () => { const response = await call('/api/overlay/prepare', { method: 'POST' }); assert.equal(response.status, 202); await until(async () => !(await status()).overlay.busy); return (await status()).overlay; };
+  const cache = () => { const config = JSON.parse(fs.readFileSync(path.join(data, 'overlay.json'))); return path.join(data, 'overlay/cache-' + config.cache + '.mp4'); };
+  return { root, data, marker, png, real, video, call, status, json, upload, configure, prepare, cache, boot, stop };
+}
+test('PNG is optional by default; malformed images and settings are rejected without touching original media', async t => {
+  const c = await fixture(t), before = crypto.createHash('sha256').update(fs.readFileSync(c.video)).digest('hex');
+  assert.equal((await c.status()).overlay.enabled, false); assert.equal((await c.status()).overlay.ready, true);
+  assert.equal((await c.upload(Buffer.from('<svg>not a PNG</svg>'))).status, 400);
+  assert.equal((await c.upload(Buffer.alloc(2 * 1024 ** 2 + 1))).status, 400);
+  const forged = fs.readFileSync(c.png); forged.writeUInt32BE(9000, 16); assert.equal((await c.upload(forged)).status, 400);
+  assert.equal((await c.configure({ size: 99 })).status, 400); assert.equal((await c.configure({ position: '../../outside' })).status, 400);
+  assert.equal((await c.status()).overlay.enabled, false);
+  assert.equal(crypto.createHash('sha256').update(fs.readFileSync(c.video)).digest('hex'), before);
+});
+test('real transparent PNG appears in each corner, preserves audio and shares a copy-only cache between independent platforms', async t => {
+  const c = await fixture(t), original = fs.readFileSync(c.video);
+  assert.equal((await c.upload()).status, 200);
+  assert.equal((await c.call('/api/start', { method: 'POST' })).status, 409, 'never silently starts an unprepared overlay');
+  const points = { 'top-left': [8, 8], 'top-right': [145, 8], 'bottom-left': [8, 75], 'bottom-right': [145, 75] };
+  for (const [position, [x, y]] of Object.entries(points)) {
+    assert.equal((await c.configure({ position })).status, 200);
+    const result = await c.prepare(); assert.equal(result.prepared, true, result.error); assert.equal(result.ready, true);
+    const frame = execFileSync(c.real, ['-hide_banner', '-loglevel', 'error', '-threads', '1', '-f', 'mov', '-i', c.cache(), '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-threads', '1', 'pipe:1']);
+    const offset = (y * 160 + x) * 3; assert(frame[offset] > 70 && frame[offset + 2] > 60, position + ': alpha blends red over blue');
+    const center = (45 * 160 + 80) * 3; assert(frame[center] < 40 && frame[center + 2] > 180, 'center remains original blue');
+  }
+  const metadata = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_streams', '-of', 'json', c.cache()], { encoding: 'utf8' }));
+  assert(metadata.streams.some(s => s.codec_name === 'h264')); assert(metadata.streams.some(s => s.codec_name === 'aac'));
+  assert(fs.readFileSync(c.video).equals(original));
+  assert.equal((await c.call('/api/destinations/twitch/start', { method: 'POST' })).status, 200);
+  assert.equal((await c.call('/api/destinations/youtube/start', { method: 'POST' })).status, 200);
+  await until(() => fs.existsSync(path.join(c.root, 'twitch.json')) && fs.existsSync(path.join(c.root, 'youtube.json')));
+  for (const id of ['twitch', 'youtube']) { const args = JSON.parse(fs.readFileSync(path.join(c.root, id + '.json'))).args; assert.equal(args[args.indexOf('-i') + 1], c.cache()); assert.equal(args[args.indexOf('-c:v') + 1], 'copy'); }
+  assert.equal((await c.configure({ enabled: false })).status, 409); assert.equal((await c.upload()).status, 409);
+  assert.equal((await c.call('/api/destinations/twitch/stop', { method: 'POST' })).status, 200);
+  assert.equal((await c.status()).destinations.youtube.running, true);
+  await c.call('/api/destinations/youtube/stop', { method: 'POST' }); await until(async () => !(await c.status()).running);
+  await c.stop(); await c.boot(); assert.equal((await c.status()).overlay.prepared, true, 'cache survives restart');
+  assert.equal((await c.configure({ enabled: false, position: 'bottom-right' })).status, 200); assert.equal((await c.status()).overlay.ready, true);
+});
+test('cancellation blocks mutations and drain while processing, then releases the guard without replacing the original', async t => {
+  const c = await fixture(t, { duration: 20, width: 640, height: 360 }), before = fs.readFileSync(c.video);
+  assert.equal((await c.upload()).status, 200); assert.equal((await c.call('/api/overlay/prepare', { method: 'POST' })).status, 202);
+  const renderPid = await until(() => { try { const value = fs.readFileSync(path.join(c.root, 'render.started'), 'utf8'); return /^\d+$/.test(value) && Number(value); } catch { return false; } });
+  assert.equal(os.getPriority(renderPid), 19, 'preparation runs at background priority');
+  await until(() => { try { return fs.readFileSync('/proc/' + renderPid + '/stat', 'utf8').split(' ')[2] === 'T'; } catch { return false; } });
+  assert.equal((await c.status()).uploading, true);
+  assert.equal((await c.call('/api/videos/select', c.json({ id: 'legacy' }))).status, 409);
+  assert.equal((await c.call('/api/start', { method: 'POST' })).status, 409);
+  fs.writeFileSync(c.marker, ''); assert.equal((await c.status()).drainReady, false);
+  assert.equal((await c.call('/api/overlay/cancel', { method: 'POST' })).status, 202);
+  await until(async () => !(await c.status()).overlay.busy);
+  assert.equal((await c.status()).overlay.phase, 'cancelled'); assert.equal((await c.status()).overlay.prepared, false);
+  assert(fs.readFileSync(c.video).equals(before)); assert.equal((await c.status()).drainReady, true);
+});
+test('failed settings storage retains the previously prepared image and cached video', async t => {
+  const c = await fixture(t); await c.upload(); const prepared = await c.prepare(); assert.equal(prepared.prepared, true, prepared.error);
+  const before = fs.readFileSync(c.cache()), image = await (await c.call('/api/overlay/image')).arrayBuffer();
+  fs.writeFileSync(path.join(c.root, 'fail-config'), '');
+  assert.equal((await c.configure({ enabled: false })).status, 500);
+  const bad = await c.upload(); assert.equal(bad.status, 500);
+  const after = (await c.status()).overlay; assert.equal(after.enabled, true); assert.equal(after.prepared, true); assert(!after.error.includes('PRIVATE_STORAGE_FAILURE'));
+  assert(fs.readFileSync(c.cache()).equals(before)); assert(Buffer.from(await (await c.call('/api/overlay/image')).arrayBuffer()).equals(Buffer.from(image)));
+});
+test('viewer can see PNG configuration/image while upload, preparation, cancellation and changes are forbidden', async t => {
+  const c = await fixture(t); await c.upload();
+  await c.call('/api/preview-access', c.json({ username: 'viewer', password: 'disposable-viewer-password' }));
+  const login = await c.call('/api/auth/login', { ...c.json({ username: 'viewer', password: 'disposable-viewer-password' }), admin: false });
+  const cookie = login.headers.get('set-cookie').split(';')[0], headers = { Cookie: cookie };
+  for (const route of ['/api/overlay', '/api/overlay/image']) assert.equal((await c.call(route, { admin: false, headers })).status, 200);
+  for (const route of ['/api/overlay', '/api/overlay/image', '/api/overlay/prepare', '/api/overlay/cancel']) assert.equal((await c.call(route, { admin: false, headers, method: 'POST' })).status, 403);
+  assert.equal((await c.call('/api/overlay/image', { admin: false })).status, 401);
+});

@@ -12,7 +12,7 @@ const id = 'c2c9c2c9-1111-4222-8333-123456789abc';
 const pause = ms => new Promise(r => setTimeout(r, ms));
 async function fixture(t, documents = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'noox-studio-regression-')), data = path.join(root, 'data');
-  for (const name of ['server.js', 'deploy-guard.js', 'public']) fs.cpSync(path.join(source, name), path.join(root, name), { recursive: true });
+  for (const name of ['server.js', 'deploy-guard.js', 'overlay.js', 'public']) fs.cpSync(path.join(source, name), path.join(root, name), { recursive: true });
   fs.mkdirSync(path.join(data, 'videos'), { recursive: true });
   fs.writeFileSync(path.join(data, 'video.mp4'), 'disposable legacy');
   fs.writeFileSync(path.join(data, 'videos', id + '.mp4'), 'disposable library video');
