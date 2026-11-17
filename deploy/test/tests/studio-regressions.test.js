@@ -124,3 +124,31 @@ test('disconnecting a client cannot make deployment ready while its selection is
   for (let n = 0; n < 100; n++) { if ((await c.status()).drainReady) { ready = true; break; } await pause(10); }
   assert(ready); assert.equal(JSON.parse(fs.readFileSync(path.join(c.data, 'state.json'))).selectedVideoId, id);
 });
+
+test('idle owner may delete the selected video and legacy original, then upload into an empty library', async t => {
+  const c=await fixture(t);
+  assert.equal((await c.call('/api/videos/legacy',undefined,'DELETE')).status,200);
+  assert(!fs.existsSync(path.join(c.data,'video.mp4')));assert.equal((await c.videos()).selectedVideoId,id);
+  assert.equal((await c.call('/api/videos/'+id,undefined,'DELETE')).status,200);
+  assert.equal((await c.videos()).selectedVideoId,null);assert.equal((await c.status()).hasVideo,false);
+  const upload=await c.upload();assert.equal(upload.status,200);const result=await upload.json();
+  assert.equal((await c.videos()).selectedVideoId,result.id);assert.equal((await c.status()).hasVideo,true);
+});
+test('bulk video removal deletes only library media and preserves unrelated private files', async t => {
+  const c=await fixture(t);fs.writeFileSync(path.join(c.data,'keep-private.json'),'private');fs.writeFileSync(path.join(c.data,'videos','unmanaged.mp4'),'keep');
+  const result=await c.call('/api/videos',undefined,'DELETE');assert.equal(result.status,200);assert.equal((await result.json()).deleted,2);
+  assert.deepEqual((await c.videos()).videos,[]);assert.equal((await c.status()).hasVideo,false);
+  assert(fs.existsSync(path.join(c.data,'keep-private.json')));assert(fs.existsSync(path.join(c.data,'videos','unmanaged.mp4')));
+  assert.equal((await c.call('/api/videos',undefined,'DELETE')).status,200,'empty bulk removal is idempotent');
+});
+test('selected-video deletion failure restores selection, manifest and original media', async t => {
+  const c=await fixture(t);fs.writeFileSync(path.join(c.root,'fail-unlink'),'');
+  assert.equal((await c.call('/api/videos/legacy',undefined,'DELETE')).status,500);
+  assert.equal((await c.videos()).selectedVideoId,'legacy');assert.equal((await c.status()).hasVideo,true);assert.equal((await c.videos()).videos.length,2);
+  assert(fs.existsSync(path.join(c.data,'video.mp4')));
+});
+test('deploy drain blocks both individual and bulk video deletions', async t => {
+  const c=await fixture(t);fs.writeFileSync(path.join(c.root,'draining'),'');
+  for(const route of ['/api/videos','/api/videos/legacy','/api/videos/'+id])assert.equal((await c.call(route,undefined,'DELETE')).status,503);
+  assert.equal((await c.videos()).videos.length,2);
+});

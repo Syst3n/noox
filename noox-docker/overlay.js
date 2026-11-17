@@ -14,6 +14,10 @@ const regular = file => { try { const s = fs.lstatSync(file); return s.isFile() 
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 module.exports = function createOverlay({ data, saveJson, probe, log }) {
   const directory = path.join(data, 'overlay'), configFile = path.join(data, 'overlay.json');
+  const imageIndex = path.join(directory, 'images.json');
+  let imageNames = {};
+  try { const value = JSON.parse(fs.readFileSync(imageIndex, 'utf8')); if (value && typeof value === 'object' && !Array.isArray(value)) imageNames = value; } catch {}
+  const safeName = value => typeof value === 'string' ? value.replace(/^.*[\\/]/, '').replace(/[\x00-\x1f\x7f]/g, '_').slice(0, 180) || 'imagem.png' : 'imagem.png';
   const defaults = () => ({ enabled: false, position: 'top-right', size: 15, imageHash: null, cache: null });
   let config = defaults(), invalid = false, task = null, updating = false, error = '', phase = 'idle';
   try {
@@ -25,6 +29,22 @@ module.exports = function createOverlay({ data, saveJson, probe, log }) {
   const logoPath = () => config.imageHash && HASH.test(config.imageHash) ? path.join(directory, 'logo-' + config.imageHash + '.png') : null;
   const cachePath = key => HASH.test(key || '') ? path.join(directory, 'cache-' + key + '.mp4') : null;
   const hasImage = () => !!logoPath() && !!regular(logoPath());
+  const imagePath = id => typeof id === 'string' && HASH.test(id) && regular(path.join(directory, 'logo-' + id + '.png')) ? path.join(directory, 'logo-' + id + '.png') : null;
+  function images() {
+    if (!fs.existsSync(directory)) return [];
+    return fs.readdirSync(directory).flatMap(name => {
+      const match = /^logo-([a-f0-9]{64})\.png$/.exec(name), file = match && imagePath(match[1]);
+      if (!file) return [];
+      let fd;
+      try {
+        fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+        const stat = fs.fstatSync(fd), bytes = Buffer.alloc(33);
+        if (stat.size > 5 * 1024 ** 2 || fs.readSync(fd, bytes, 0, 33, 0) !== 33 || bytes.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') return [];
+        return [{ id: match[1], name: safeName(imageNames[match[1]] || 'PNG-' + match[1].slice(0, 8) + '.png'), size: stat.size,
+          width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20), selected: match[1] === config.imageHash }];
+      } catch { return []; } finally { if (fd !== undefined) fs.closeSync(fd); }
+    });
+  }
   function keyFor(source) {
     if (!source || !config.imageHash) return null;
     const s = regular(source.path); if (!s) return null;
@@ -109,7 +129,43 @@ module.exports = function createOverlay({ data, saveJson, probe, log }) {
     try { await persist({ ...config, enabled: body.enabled, position: body.position, size: body.size }); error = ''; }
     finally { updating = false; }
   }
-  function upload(file) {
+  async function selectImage(id) {
+    if (task || updating) throw failure('Aguarde a operação do PNG em andamento.', 409);
+    if (!images().some(image => image.id === id)) throw failure('Imagem não encontrada.', 404);
+    updating = true;
+    try { await persist({ ...config, enabled: true, imageHash: id }); error = ''; }
+    finally { updating = false; }
+  }
+  async function removeImages(id) {
+    if (task || updating) throw failure('Aguarde a operação do PNG em andamento.', 409);
+    const targets = images().filter(image => id === null || image.id === id);
+    if (id !== null && !targets.length) throw failure('Imagem não encontrada.', 404);
+    updating = true;
+    try {
+      for (const target of targets) {
+        const previous = { ...config }, names = { ...imageNames }; delete names[target.id];
+        await saveJson(imageIndex, names);
+        try {
+          if (target.id === config.imageHash) await persist({ ...config, enabled: false, imageHash: null, cache: null });
+          await fsp.unlink(imagePath(target.id));
+        } catch (e) { await Promise.allSettled([persist(previous), saveJson(imageIndex, imageNames)]); throw e; }
+        imageNames = names;
+        if (target.id === previous.imageHash && previous.cache) await fsp.rm(cachePath(previous.cache), { force: true }).catch(() => {});
+      }
+      if (id === null && (config.enabled || config.imageHash || config.cache || invalid)) {
+        const previous = config.cache; await persist({ ...config, enabled: false, imageHash: null, cache: null });
+        if (previous) await fsp.rm(cachePath(previous), { force: true }).catch(() => {});
+      }
+      error = ''; return targets.length;
+    } finally { updating = false; }
+  }
+  async function discardCache() {
+    if (task || updating) throw failure('Aguarde a operação do PNG em andamento.', 409);
+    updating = true;
+    try { const previous = config.cache; await persist({ ...config, cache: null }); if (previous) await fsp.rm(cachePath(previous), { force: true }); }
+    finally { updating = false; }
+  }
+  function upload(file, name) {
     return startTask('image', async job => {
       // Read only the header in Node; large uploads remain on disk for bounded decoding.
       const input = await fsp.open(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
@@ -126,6 +182,7 @@ module.exports = function createOverlay({ data, saveJson, probe, log }) {
         await fsp.chmod(tmp, 0o600);
         const image = await fsp.readFile(tmp); if (image.length > 5 * 1024 ** 2) throw failure('O PNG é muito grande após a validação.');
         const imageHash = hash(image); await fsp.rename(tmp, path.join(directory, 'logo-' + imageHash + '.png'));
+        const names = { ...imageNames, [imageHash]: safeName(name) }; await saveJson(imageIndex, names); imageNames = names;
         await persist({ ...config, enabled: true, imageHash });
       } finally { await fsp.rm(tmp, { force: true }).catch(() => {}); }
     });
@@ -162,7 +219,7 @@ module.exports = function createOverlay({ data, saveJson, probe, log }) {
       } finally { await fsp.rm(tmp, { force: true }).catch(() => {}); }
     });
   }
-  return { status, configure, upload, prepare, imagePath: () => hasImage() ? logoPath() : null,
+  return { status, configure, upload, prepare, images, selectImage, removeImages, discardCache, imagePath: id => id === undefined ? hasImage() ? logoPath() : null : imagePath(id),
     get busy() { return !!task || updating; },
     playback(source) { if (invalid) throw failure(error, 409); if (!config.enabled) return source?.path; if (!prepared(source)) throw failure('Prepare o vídeo com PNG antes de iniciar a live.', 409); return cachePath(config.cache); },
     cancel() { if (task?.kind === 'render') abort(task); },

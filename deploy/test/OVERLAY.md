@@ -21,3 +21,14 @@ PNGs de até 30 MB e 4096 × 4096 pixels são conferidos por assinatura e dimens
 ## Validação
 
 Testes HTTP com FFmpeg real verificam transparência e pixels nos quatro cantos, preservação de áudio/original, cache compartilhado nas duas saídas, transmissão por cópia, persistência, cancelamento durante drain, prioridade de segundo plano e pausas do processo, rollback em falha de configuração, limites de PNG e permissões do visitante. Os fixtures de HTTP/Docker incluem o mesmo módulo que a imagem de produção. A validação do navegador cobre envio, canto/tamanho, conservação de edições durante polling, preparação, visualização e layouts de computador/celular com a CSP ativa.
+
+
+## Biblioteca de vídeos e imagens
+
+A aba Biblioteca reúne Vídeos e Imagens. Configurações → Imagem na live permite escolher um PNG já enviado, além da prévia local antes do envio. Imagens anteriores em `overlay/logo-<sha256>.png` são descobertas automaticamente; nomes de novos envios são persistidos em `overlay/images.json`. Envios com o mesmo conteúdo normalizado reutilizam a mesma imagem. As miniaturas exigem sessão e ficam disponíveis ao acesso somente de visualização.
+
+O administrador pode selecionar e excluir PNGs, inclusive a imagem ativa, ou excluir todas as imagens com confirmação. Excluir a ativa desativa a sobreposição e remove sua cópia preparada, preservando os vídeos de origem. Trocar a imagem exige uma preparação válida para a nova combinação antes de iniciar as saídas.
+
+Vídeos selecionados e o primeiro `data/video.mp4` também podem ser excluídos, individualmente ou em conjunto, com confirmação. Ao excluir o selecionado, outro vídeo restante é selecionado; sem vídeos, a seleção fica vazia até novo envio. Cópias preparadas são descartadas quando necessário. Só arquivos da biblioteca são removidos; configurações, credenciais, snapshots e arquivos não gerenciados são preservados.
+
+Todas as exclusões e trocas de PNG exigem as duas saídas do TEST paradas, sem início/reconexão desejada. Upload, preparação e outras gravações em andamento também bloqueiam operações concorrentes. O acesso de visualização não pode alterar nem excluir mídia. As rotas mantêm as proteções de sessão, origem e drenagem de implantação. A implantação e as alterações continuam restritas ao TEST; MAIN exige aprovação separada do proprietário.
