@@ -105,9 +105,11 @@ module.exports = function createOverlay({ data, saveJson, probe, log }) {
       const diskTimer = setInterval(async () => {
         if (inspecting || settled) return; inspecting = true;
         try {
-          const disk = await fsp.statfs(directory), size = fs.existsSync(output) ? bytesIn(output) : 0;
+          const disk = await fsp.statfs(directory);
+          if (settled) return; // A completed stage must not abort its successor.
+          const size = fs.existsSync(output) ? bytesIn(output) : 0;
           if (disk.bavail * disk.bsize < RESERVE || size > MAX_OUTPUT) { job.reason = 'A preparação atingiu o limite de armazenamento.'; abort(job); }
-        } catch { job.reason = 'Não foi possível verificar o armazenamento.'; abort(job); }
+        } catch { if (!settled) { job.reason = 'Não foi possível verificar o armazenamento.'; abort(job); } }
         finally { inspecting = false; }
       }, 2000);
       function finish(err) {

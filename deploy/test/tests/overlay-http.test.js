@@ -24,7 +24,8 @@ async function fixture(t, { duration = 1, width = 160, height = 90 } = {}) {
   fs.writeFileSync(fake, `const fs=require('fs'),path=require('path'),args=process.argv.slice(2),id=args.at(-1).includes('youtube.com')?'youtube':'twitch';fs.writeFileSync(path.join(${JSON.stringify(root)},id+'.json'),JSON.stringify({args,pid:process.pid}));setInterval(()=>{},1000);process.on('SIGTERM',()=>process.exit(0));`);
   const shell = value => "'" + value.replaceAll("'", "'\\''") + "'";
   fs.writeFileSync(path.join(bin, 'ffmpeg'), `#!/bin/sh\nfor last; do :; done\ncase "$last" in rtmp://*|rtmps://*) exec ${shell(process.execPath)} ${shell(fake)} "$@";; esac\ncase "$last" in *.mp4) printf '%s' "$$" > ${shell(path.join(root, 'render.started'))};; esac\nexec ${shell(real)} "$@"\n`, { mode: 0o700 });
-  fs.writeFileSync(path.join(root, 'fault.cjs'), `const fs=require('fs'),p=require('path'),f=require('fs/promises'),rename=f.rename,unlink=f.unlink;
+  fs.writeFileSync(path.join(root, 'fault.cjs'), `const fs=require('fs'),p=require('path'),f=require('fs/promises'),rename=f.rename,unlink=f.unlink,statfs=f.statfs;
+    f.statfs=async function(...args){const result=await statfs.apply(this,args);if(fs.existsSync(p.join(__dirname,'delay-disk'))&&fs.existsSync(p.join(__dirname,'render.started'))&&!fs.existsSync(p.join(__dirname,'disk-entered'))){fs.writeFileSync(p.join(__dirname,'disk-entered'),'');for(let n=0;n<5000&&!fs.existsSync(p.join(__dirname,'disk-release'));n++)await new Promise(r=>setTimeout(r,10));return {...result,bavail:0,bsize:1};}return result};
     f.rename=async function(a,b){const name=p.basename(b);if(name==='images.json'&&fs.existsSync(p.join(__dirname,'delay-index'))){fs.writeFileSync(p.join(__dirname,'index-entered'),'');for(let n=0;n<1000&&!fs.existsSync(p.join(__dirname,'index-release'));n++)await new Promise(r=>setTimeout(r,10));}if((name==='overlay.json'&&fs.existsSync(p.join(__dirname,'fail-config')))||(name==='images.json'&&fs.existsSync(p.join(__dirname,'fail-index'))))throw Object.assign(Error('PRIVATE_STORAGE_FAILURE'),{code:'EIO'});return rename.call(this,a,b)};
     f.unlink=async function(file){if(file.endsWith('.png')&&fs.existsSync(p.join(__dirname,'fail-image-unlink')))throw Object.assign(Error('PRIVATE_UNLINK_FAILURE'),{code:'EIO'});return unlink.call(this,file)};`);
   const holder = net.createServer(); holder.listen(0, '127.0.0.1'); await once(holder, 'listening'); const port = holder.address().port; await new Promise(r => holder.close(r));
@@ -235,4 +236,15 @@ test('live visibility is atomic, rejects incompatible/unprepared senders, preser
   assert.equal((await c.call('/api/overlay/visibility',{...c.json({enabled:true}),admin:false})).status,401);
   fs.writeFileSync(c.marker,'');assert.equal((await c.call('/api/overlay/visibility',c.json({enabled:true}))).status,503);assert.equal((await c.status()).overlay.enabled,false);assert.equal((await c.status()).drainReady,false);fs.unlinkSync(c.marker);
   assert.equal((await c.call('/api/overlay/visibility',c.json({enabled:true}))).status,200);assert.equal(JSON.parse(fs.readFileSync(path.join(c.root,'twitch.json'))).pid,before);
+});
+
+test('late disk observation from a completed preparation stage cannot cancel the next stage', async t => {
+  const c=await fixture(t,{duration:120,width:1280,height:720});await c.upload();fs.writeFileSync(path.join(c.root,'delay-disk'),'');
+  assert.equal((await c.call('/api/overlay/prepare',{method:'POST'})).status,202);
+  const first=await until(()=>{try{return fs.readFileSync(path.join(c.root,'render.started'),'utf8')}catch{return false}},20000);
+  await until(()=>fs.existsSync(path.join(c.root,'disk-entered')),20000);
+  await until(()=>fs.readFileSync(path.join(c.root,'render.started'),'utf8')!==first,45000);
+  fs.writeFileSync(path.join(c.root,'disk-release'),'');await pause(250);
+  const state=(await c.status()).overlay;assert.equal(state.preparing,true);assert.equal(state.cancelling,false);assert.equal(state.error,'');
+  assert.equal((await c.call('/api/overlay/cancel',{method:'POST'})).status,202);await until(async()=>!(await c.status()).overlay.busy);
 });
