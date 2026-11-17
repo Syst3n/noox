@@ -3,7 +3,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg ca-certi
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund && npm cache clean --force
-COPY server.js deploy-guard.js overlay.js ./
+COPY server.js deploy-guard.js overlay.js live-overlay.js ./
 COPY public ./public
 RUN mkdir /app/data && chown -R node:node /app
 USER node

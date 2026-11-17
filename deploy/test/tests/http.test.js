@@ -14,6 +14,7 @@ test('real HTTP auth, drain, restart and playback persistence in temporary data 
   fs.copyFileSync(path.join(source,'server.js'),path.join(root,'server.js'));
   fs.copyFileSync(path.join(source,'deploy-guard.js'),path.join(root,'deploy-guard.js'));
   fs.copyFileSync(path.join(source,'overlay.js'),path.join(root,'overlay.js'));
+  fs.copyFileSync(path.join(source,'live-overlay.js'),path.join(root,'live-overlay.js'));
   fs.mkdirSync(path.join(root,'public'));fs.writeFileSync(path.join(root,'public/index.html'),'test');
   const portServer=net.createServer();portServer.listen(0,'127.0.0.1');await once(portServer,'listening');
   const port=portServer.address().port;await new Promise(resolve=>portServer.close(resolve));
@@ -61,7 +62,7 @@ test('real HTTP auth, drain, restart and playback persistence in temporary data 
 test('an existing desired stream waits for drain release and resumes via local fake media tools without Twitch traffic',async()=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'noox-resume-')),bin=path.join(root,'bin'),data=path.join(root,'data'),marker=path.join(root,'draining'),started=path.join(root,'started');
  fs.mkdirSync(bin);fs.mkdirSync(data);fs.mkdirSync(path.join(root,'public'));
- for(const name of ['server.js','deploy-guard.js','overlay.js'])fs.copyFileSync(path.join(source,name),path.join(root,name));
+ for(const name of ['server.js','deploy-guard.js','overlay.js', 'live-overlay.js'])fs.copyFileSync(path.join(source,name),path.join(root,name));
  fs.writeFileSync(path.join(data,'state.json'),JSON.stringify({desired:true,playbackMode:'loop'}));fs.writeFileSync(path.join(data,'secrets.json'),JSON.stringify({streamKey:'live_DisposableFixtureOnly123456789'}));
  fs.writeFileSync(path.join(data,'video.mp4'),'DISPOSABLE_MEDIA');fs.writeFileSync(marker,'');
  const meta={streams:[{codec_type:'video',codec_name:'h264',width:1280,height:720,avg_frame_rate:'30/1'},{codec_type:'audio',codec_name:'aac'}]};

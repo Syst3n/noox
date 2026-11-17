@@ -80,3 +80,11 @@ test('preview rejects PNGs over 30 MiB or 4096 pixels before allocating an image
     assert.match(c.element('overlayStatus').textContent,/30 MB|4096/);
   }
 });
+test('only the PNG visibility control unlocks during prepared live outputs; unprepared, starting, viewer and drain stay locked', () => {
+  const c=fixture();Object.assign(c.currentStatus,{running:true,desired:true,destinations:{twitch:{running:true,desired:true,liveOverlay:true},youtube:{running:false,desired:false}}});
+  Object.assign(c.currentStatus.overlay,{hasImage:true,prepared:true,liveSwitchPrepared:true,enabled:true});c.refresh();
+  assert.equal(c.element('overlayEnabled').disabled,false);assert.equal(c.element('overlaySavedImage').disabled,true);assert.equal(c.element('overlaySave').disabled,true);assert.equal(c.element('overlayPrepare').disabled,true);
+  for(const change of [{readOnly:true},{draining:true},{uploading:true}]){Object.assign(c.currentStatus,change);c.refresh();assert.equal(c.element('overlayEnabled').disabled,true);Object.assign(c.currentStatus,Object.fromEntries(Object.keys(change).map(k=>[k,false])));}
+  c.currentStatus.destinations.twitch.liveOverlay=false;c.refresh();assert.equal(c.element('overlayEnabled').disabled,true);
+  c.currentStatus.destinations.twitch.liveOverlay=true;c.currentStatus.destinations.youtube={desired:true,starting:true};c.refresh();assert.equal(c.element('overlayEnabled').disabled,true);
+});
