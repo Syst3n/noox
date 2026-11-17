@@ -50,7 +50,11 @@ test('preview account is persisted as a private hash and can read every Studio t
   for (const route of ['/api/start', '/api/stop', '/api/key', '/api/upload', '/api/playback-mode', '/api/twitch-preview', '/api/preview-access', '/api/destinations/twitch/start', '/api/destinations/youtube/stop', '/api/%73tart']) {
     assert.equal((await c.call(route, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: '{}' })).status, 403, route);
   }
-  assert.equal((await c.call('/api/videos/fixture', { method: 'DELETE', headers })).status, 403);
+  for(const route of ['/api/videos/fixture','/api/key','/api/destinations/twitch/key','/api/destinations/youtube/key'])assert.equal((await c.call(route,{method:'DELETE',headers})).status,403);
+  assert.equal((await c.call('/api/destinations/twitch/key',{method:'DELETE'})).status,401);
+  const adminLogin=await c.call('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json',Origin:c.base},body:JSON.stringify({username:'admin',password:'disposable-admin-password'})});
+  const adminCookie=adminLogin.headers.get('set-cookie').split(';')[0];
+  for(const platform of ['twitch','youtube'])assert.equal((await c.call('/api/destinations/'+platform+'/key',{method:'DELETE',headers:{Cookie:adminCookie,Origin:'https://attacker.invalid','Sec-Fetch-Site':'cross-site'}})).status,403);
   assert.equal((await c.call('/api/status', { headers: { Authorization: 'Basic ' + Buffer.from('viewer:disposable-viewer-password').toString('base64') } })).status, 401);
   assert.equal((await c.call('/api/status', { headers: { Authorization: c.auth } })).status, 200);
 });

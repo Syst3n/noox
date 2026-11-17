@@ -530,6 +530,20 @@ app.post('/api/playback-mode', async (req, res, next) => {
   } catch (e) { state.playbackMode = previous; next(e); }
   finally { settingsUpdating = false; release(); }
 });
+// Credential changes share one commit queue because both destinations use secrets.json.
+// Publish memory only after the complete candidate has been saved atomically.
+let keyUpdates = Promise.resolve();
+function saveStreamKey(id, key) {
+  const update = keyUpdates.catch(() => {}).then(async () => {
+    const field = platforms[id].key, candidate = { ...secrets };
+    if (key === null) delete candidate[field];
+    else { secretRedactions.add(key); candidate[field] = key; }
+    await saveJson(secretsPath, candidate);
+    if (key === null) delete secrets[field]; else secrets[field] = key;
+  });
+  keyUpdates = update;
+  return update;
+}
 function control(operation, legacyId) {
   return (req, res, next) => {
     const id = legacyId || req.params.platform;
@@ -541,15 +555,12 @@ function control(operation, legacyId) {
       const release = guard.mutation();
       if (!release) return res.status(503).json({ error: 'Atualização TEST em andamento.' });
       try {
-        if (operation === 'key') {
+        if (operation === 'key' || operation === 'delete-key') {
           if (desired(id) || stream.child || stream.starting) return res.status(409).json({ error: `Pare a live do ${platform.name} antes de alterar a chave.` });
-          const key = req.body?.streamKey;
-          if (!validKey(id, key)) return res.status(400).json({ error: `Chave inválida. Cole somente a chave de transmissão do ${platform.name}.` });
-          const previous = secrets[platform.key];
-          secretRedactions.add(key);
-          secrets[platform.key] = key;
-          try { await saveJson(secretsPath, secrets); }
-          catch (e) { secrets[platform.key] = previous; throw e; }
+          const key = operation === 'delete-key' ? null : req.body?.streamKey;
+          if (operation === 'key' && !validKey(id, key)) return res.status(400).json({ error: `Chave inválida. Cole somente a chave de transmissão do ${platform.name}.` });
+          await saveStreamKey(id, key);
+          if (operation === 'delete-key') log(`Chave de transmissão do ${platform.name} excluída do painel.`);
         } else if (operation === 'start') {
           if (overlays.busy || overlayUpload) return res.status(409).json({ error: 'Aguarde a preparação ou envio do PNG.' });
           if (libraryUpdating) return res.status(409).json({ error: 'Aguarde a atualização da biblioteca.' });
@@ -584,6 +595,8 @@ for (const operation of ['key', 'start', 'stop']) {
   // Existing clients keep their Twitch-specific controls.
   app.post('/api/' + operation, control(operation, 'twitch'));
 }
+app.delete('/api/destinations/:platform/key', control('delete-key'));
+app.delete('/api/key', control('delete-key', 'twitch'));
 app.get('/api/videos', (req, res) => res.json({
   videos: storedVideos().map(v => ({ ...v, selected: v.id === selectedId(), inUse: v.id === selectedId() && (!!anyChild() || state.desired) })),
   selectedVideoId: selectedId()

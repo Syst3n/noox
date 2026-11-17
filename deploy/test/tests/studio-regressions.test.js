@@ -21,7 +21,7 @@ async function fixture(t, documents = {}) {
   // Faults affect this disposable child only. No production fault switches are introduced.
   fs.writeFileSync(path.join(root, 'faults.cjs'), `const fs=require('fs'),fsp=require('fs/promises'),path=require('path');
     const root=__dirname,rename=fsp.rename,unlink=fsp.unlink;
-    fsp.rename=async function(from,to){const file=path.basename(to);if(fs.existsSync(path.join(root,'delay-'+file))){fs.writeFileSync(path.join(root,'entered'),'');for(let n=0;n<500&&!fs.existsSync(path.join(root,'release'));n++)await new Promise(r=>setTimeout(r,10));}if(fs.existsSync(path.join(root,'fail-'+file)))throw Object.assign(new Error('fixture disk failure'),{code:'EIO'});return rename.call(this,from,to)};
+    fsp.rename=async function(from,to){const file=path.basename(to);if(fs.existsSync(path.join(root,'delay-'+file))){fs.writeFileSync(path.join(root,'entered'),'');for(let n=0;n<500&&!fs.existsSync(path.join(root,'release'));n++)await new Promise(r=>setTimeout(r,10));}if(file==='secrets.json'&&fs.existsSync(path.join(root,'fail-next-secrets'))){fs.unlinkSync(path.join(root,'fail-next-secrets'));throw Object.assign(new Error('fixture secret write failure'),{code:'EIO'});}if(fs.existsSync(path.join(root,'fail-'+file)))throw Object.assign(new Error('fixture disk failure'),{code:'EIO'});return rename.call(this,from,to)};
     fsp.unlink=async function(file){if(fs.existsSync(path.join(root,'fail-unlink')))throw Object.assign(new Error('fixture unlink failure'),{code:'EIO'});return unlink.call(this,file)};`);
   const holder = net.createServer(); holder.listen(0, '127.0.0.1'); await once(holder, 'listening');
   const port = holder.address().port; await new Promise(r => holder.close(r));
@@ -151,4 +151,27 @@ test('deploy drain blocks both individual and bulk video deletions', async t => 
   const c=await fixture(t);fs.writeFileSync(path.join(c.root,'draining'),'');
   for(const route of ['/api/videos','/api/videos/legacy','/api/videos/'+id])assert.equal((await c.call(route,undefined,'DELETE')).status,503);
   assert.equal((await c.videos()).videos.length,2);
+});
+
+const fixtureKeys={streamKey:'live_DisposableKeyRemovalFixture12345',youtubeStreamKey:'disposable-youtube-key-removal',otherPrivateField:'keep'};
+test('failed key removal preserves the persisted secret and reported key availability', async t => {
+  const c=await fixture(t,{'secrets.json':fixtureKeys});fs.writeFileSync(path.join(c.root,'fail-secrets.json'),'');
+  const response=await c.call('/api/destinations/twitch/key',undefined,'DELETE');assert.equal(response.status,500);assert(!JSON.stringify(await response.json()).includes(fixtureKeys.streamKey));
+  const current=await c.status();assert.equal(current.destinations.twitch.hasKey,true);assert.equal(current.destinations.youtube.hasKey,true);assert.deepEqual(JSON.parse(fs.readFileSync(path.join(c.data,'secrets.json'))),fixtureKeys);
+  fs.unlinkSync(path.join(c.root,'fail-secrets.json'));assert.equal((await c.call('/api/destinations/twitch/key',undefined,'DELETE')).status,200);assert.equal((await c.status()).destinations.twitch.hasKey,false);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(c.data,'secrets.json'))),{youtubeStreamKey:fixtureKeys.youtubeStreamKey,otherPrivateField:'keep'});
+});
+test('failed deletion cannot contaminate another destination queued key save', async t => {
+  const c=await fixture(t,{'secrets.json':fixtureKeys});fs.writeFileSync(path.join(c.root,'delay-secrets.json'),'');fs.writeFileSync(path.join(c.root,'fail-next-secrets'),'');
+  const deletion=c.call('/api/destinations/twitch/key',undefined,'DELETE');for(let n=0;n<100&&!fs.existsSync(path.join(c.root,'entered'));n++)await pause(10);assert(fs.existsSync(path.join(c.root,'entered')));
+  assert.equal((await c.status()).destinations.twitch.hasKey,true,'uncommitted deletion never appears in memory');
+  const replacement='replacement-youtube-key-fixture';const saving=c.call('/api/destinations/youtube/key',{streamKey:replacement});await pause(30);fs.writeFileSync(path.join(c.root,'release'),'');
+  assert.equal((await deletion).status,500);assert.equal((await saving).status,200);assert.deepEqual(JSON.parse(fs.readFileSync(path.join(c.data,'secrets.json'))),{...fixtureKeys,youtubeStreamKey:replacement});assert.equal((await c.status()).destinations.twitch.hasKey,true);
+});
+test('disconnect during key deletion retains a deployment mutation lease until persistence completes', async t => {
+  const c=await fixture(t,{'secrets.json':fixtureKeys});fs.writeFileSync(path.join(c.root,'delay-secrets.json'),'');const controller=new AbortController();
+  const pending=fetch(c.base+'/api/destinations/twitch/key',{method:'DELETE',headers:{Authorization:c.auth},signal:controller.signal}).catch(()=>null);
+  for(let n=0;n<100&&!fs.existsSync(path.join(c.root,'entered'));n++)await pause(10);assert(fs.existsSync(path.join(c.root,'entered')));controller.abort();await pending;
+  fs.writeFileSync(path.join(c.root,'draining'),'');assert.equal((await c.status()).drainReady,false);fs.writeFileSync(path.join(c.root,'release'),'');
+  for(let n=0;n<100&&!(await c.status()).drainReady;n++)await pause(10);assert.equal((await c.status()).drainReady,true);assert.equal((await c.status()).destinations.twitch.hasKey,false);
 });
