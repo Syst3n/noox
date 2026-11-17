@@ -85,7 +85,7 @@ function normalizeTwitchChannel(value) {
 function twitchPreviewChannel() {
   return Object.hasOwn(state, 'twitchPreviewChannel') ? normalizeTwitchChannel(state.twitchPreviewChannel) || '' : 'syst3nfps';
 }
-function selectedId() { return state.selectedVideoId || 'legacy'; }
+function selectedId() { return state.selectedVideoId === null ? null : state.selectedVideoId || 'legacy'; }
 function selectedPath() {
   const id = selectedId();
   if (id === 'legacy') return videoPath;
@@ -272,7 +272,7 @@ app.use((req, res, next) => {
   if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && !sameOriginMutation(req))
     return res.status(403).json({ error: 'Requisição de outra origem recusada.' });
   if (req.accessRole === 'viewer') {
-    const allowed = (req.method === 'GET' && ['/', '/index.html', '/preview', '/twitch-preview.js', '/api/preview', '/api/status', '/api/metrics', '/api/videos', '/api/preview-access', '/api/overlay', '/api/overlay/image'].includes(req.path)) ||
+    const allowed = (req.method === 'GET' && ['/', '/index.html', '/preview', '/twitch-preview.js', '/api/preview', '/api/status', '/api/metrics', '/api/videos', '/api/preview-access', '/api/overlay', '/api/overlay/image', '/api/overlay/images'].includes(req.path) || (req.method === 'GET' && /^\/api\/overlay\/images\/[a-f0-9]{64}$/.test(req.path))) ||
       (req.method === 'POST' && req.path === '/api/auth/logout');
     if (!allowed) return res.status(403).json({ error: 'Acesso somente de visualização.' });
   }
@@ -606,29 +606,39 @@ app.post('/api/videos/select', async (req, res, next) => {
   } catch (error) { state.selectedVideoId = previous; next(error); }
   finally { libraryUpdating = false; release(); }
 });
-app.delete('/api/videos/:id', async (req, res, next) => {
-  if (libraryUpdating || uploading || overlays.busy) return res.status(409).json({ error: 'Aguarde a atualização da biblioteca ou o término do upload.' });
-  const id = req.params.id;
-  if (id === selectedId()) return res.status(409).json({ error: 'Selecione outro vídeo antes de excluir o atual.' });
-  const target = storedVideos().find(v => v.id === id);
-  if (!target) return res.status(404).json({ error: 'Vídeo não encontrado.' });
-  if (id === 'legacy') return res.status(409).json({ error: 'O MP4 original está protegido. Exclua-o manualmente após fazer backup.' });
-  if (!safeId(id)) return res.status(400).json({ error: 'Identificador inválido.' });
-  const release = guard.mutation();
-  if (!release) return res.status(503).json({ error: 'Atualização TEST em andamento.' });
-  const previous = library.videos;
+async function deleteVideos(req, res, next) {
+  if (!overlayIdle(res)) return;
+  const targets = storedVideos().filter(video => req.params.id === undefined || video.id === req.params.id);
+  if (req.params.id !== undefined && !targets.length) return res.status(404).json({ error: 'Vídeo não encontrado.' });
+  const release = guard.mutation(); if (!release) return res.status(503).json({ error: 'Atualização TEST em andamento.' });
   libraryUpdating = true;
   try {
-    // Publish the manifest before removing media, so a failed save never destroys a video.
-    await saveJson(libraryPath, { ...library, videos: previous.filter(v => v && v.id !== id) });
-    try { await fsp.unlink(path.join(libraryDir, id + '.mp4')); }
-    catch (error) { await saveJson(libraryPath, library); throw error; }
-    library.videos = previous.filter(v => v && v.id !== id);
-    log('Vídeo excluído: ' + target.name);
-    res.json({ ok: true });
+    if (req.params.id === undefined) await overlays.discardCache();
+    for (const target of targets) {
+      const previous = library.videos, previousSelection = state.selectedVideoId, hadSelection = Object.hasOwn(state, 'selectedVideoId');
+      const removingSelected = target.id === selectedId();
+      const remaining = storedVideos().filter(video => video.id !== target.id);
+      const nextVideos = previous.filter(video => video && video.id !== target.id);
+      if (removingSelected && req.params.id !== undefined) await overlays.discardCache();
+      await saveJson(libraryPath, { ...library, videos: nextVideos });
+      try {
+        if (removingSelected) { state.selectedVideoId = remaining[0]?.id || null; await saveJson(statePath, state); }
+        await fsp.unlink(target.id === 'legacy' ? videoPath : path.join(libraryDir, target.id + '.mp4'));
+      } catch (error) {
+        if (hadSelection) state.selectedVideoId = previousSelection; else delete state.selectedVideoId;
+        await saveJson(libraryPath, library);
+        if (removingSelected) await saveJson(statePath, state);
+        throw error;
+      }
+      library.videos = nextVideos;
+      log('Vídeo excluído: ' + target.name);
+    }
+    res.json({ ok: true, deleted: targets.length, selectedVideoId: selectedId() });
   } catch (error) { next(error); }
   finally { libraryUpdating = false; release(); }
-});
+}
+app.delete('/api/videos', deleteVideos);
+app.delete('/api/videos/:id', deleteVideos);
 app.post('/api/upload', (req, res) => {
   if (uploading || libraryUpdating || overlays.busy) return res.status(409).json({ error: 'Aguarde o upload ou a atualização da biblioteca em andamento.' });
   uploading = true;
@@ -686,6 +696,25 @@ app.get('/api/overlay/image', (req, res) => {
   if (!image) return res.status(404).json({ error: 'Nenhum PNG enviado.' });
   res.type('png').sendFile(image);
 });
+app.get('/api/overlay/images', (req, res) => res.json({ images: overlays.images() }));
+app.get('/api/overlay/images/:id', (req, res) => {
+  const image = overlays.imagePath(req.params.id);
+  if (!image) return res.status(404).json({ error: 'Imagem não encontrada.' });
+  res.type('png').sendFile(image);
+});
+async function changeImages(req, res, next) {
+  if (!overlayIdle(res)) return;
+  const release = guard.mutation(); if (!release) return res.status(503).json({ error: 'Atualização TEST em andamento.' });
+  try {
+    if (req.method === 'POST') await overlays.selectImage(req.body?.id);
+    else await overlays.removeImages(req.params.id ?? null);
+    res.json({ ok: true, ...overlays.status(selectedSource()) });
+  } catch (e) { if (e.status) res.status(e.status).json({ error: e.message }); else next(e); }
+  finally { release(); }
+}
+app.post('/api/overlay/images/select', changeImages);
+app.delete('/api/overlay/images', changeImages);
+app.delete('/api/overlay/images/:id', changeImages);
 app.post('/api/overlay', async (req, res, next) => {
   if (!overlayIdle(res)) return;
   const release = guard.mutation(); if (!release) return res.status(503).json({ error: 'Atualização TEST em andamento.' });
@@ -703,7 +732,7 @@ app.post('/api/overlay/image', (req, res, next) => {
     try {
       if (err) throw err;
       if (!req.file || path.extname(req.file.originalname).toLowerCase() !== '.png') throw Object.assign(new Error('Selecione um PNG de até 30 MB e 4096 × 4096 pixels.'), { status: 400 });
-      await overlays.upload(req.file.path); payload = { ok: true, ...overlays.status(selectedSource()) };
+      await overlays.upload(req.file.path, req.file.originalname); payload = { ok: true, ...overlays.status(selectedSource()) };
     } catch (e) { problem = e; }
     finally { if (req.file?.path) await fsp.rm(req.file.path, { force: true }).catch(() => {}); uploading = false; overlayUpload = false; release(); }
     if (problem) {

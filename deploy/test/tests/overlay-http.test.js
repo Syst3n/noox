@@ -24,7 +24,9 @@ async function fixture(t, { duration = 1, width = 160, height = 90 } = {}) {
   fs.writeFileSync(fake, `const fs=require('fs'),path=require('path'),args=process.argv.slice(2),id=args.at(-1).includes('youtube.com')?'youtube':'twitch';fs.writeFileSync(path.join(${JSON.stringify(root)},id+'.json'),JSON.stringify({args,pid:process.pid}));setInterval(()=>{},1000);process.on('SIGTERM',()=>process.exit(0));`);
   const shell = value => "'" + value.replaceAll("'", "'\\''") + "'";
   fs.writeFileSync(path.join(bin, 'ffmpeg'), `#!/bin/sh\nfor last; do :; done\ncase "$last" in rtmp://*|rtmps://*) exec ${shell(process.execPath)} ${shell(fake)} "$@";; esac\ncase "$last" in *.mp4) printf '%s' "$$" > ${shell(path.join(root, 'render.started'))};; esac\nexec ${shell(real)} "$@"\n`, { mode: 0o700 });
-  fs.writeFileSync(path.join(root, 'fault.cjs'), `const fs=require('fs'),p=require('path'),f=require('fs/promises'),rename=f.rename;f.rename=async function(a,b){if(p.basename(b)==='overlay.json'&&fs.existsSync(p.join(__dirname,'fail-config')))throw Object.assign(Error('PRIVATE_STORAGE_FAILURE'),{code:'EIO'});return rename.call(this,a,b)};`);
+  fs.writeFileSync(path.join(root, 'fault.cjs'), `const fs=require('fs'),p=require('path'),f=require('fs/promises'),rename=f.rename,unlink=f.unlink;
+    f.rename=async function(a,b){const name=p.basename(b);if(name==='images.json'&&fs.existsSync(p.join(__dirname,'delay-index'))){fs.writeFileSync(p.join(__dirname,'index-entered'),'');for(let n=0;n<1000&&!fs.existsSync(p.join(__dirname,'index-release'));n++)await new Promise(r=>setTimeout(r,10));}if((name==='overlay.json'&&fs.existsSync(p.join(__dirname,'fail-config')))||(name==='images.json'&&fs.existsSync(p.join(__dirname,'fail-index'))))throw Object.assign(Error('PRIVATE_STORAGE_FAILURE'),{code:'EIO'});return rename.call(this,a,b)};
+    f.unlink=async function(file){if(file.endsWith('.png')&&fs.existsSync(p.join(__dirname,'fail-image-unlink')))throw Object.assign(Error('PRIVATE_UNLINK_FAILURE'),{code:'EIO'});return unlink.call(this,file)};`);
   const holder = net.createServer(); holder.listen(0, '127.0.0.1'); await once(holder, 'listening'); const port = holder.address().port; await new Promise(r => holder.close(r));
   const auth = 'Basic ' + Buffer.from('fixture:disposable-overlay-password').toString('base64'); let child;
   const call = (route, { admin = true, ...opts } = {}) => fetch(`http://127.0.0.1:${port}${route}`, { ...opts, headers: { ...(admin ? { Authorization: auth } : {}), ...opts.headers }, signal: AbortSignal.timeout(20000) });
@@ -138,4 +140,77 @@ test('4096-pixel PNG is normalized to a bounded transparent image for live use',
   const normalized=path.join(c.root,'normalized.png');fs.writeFileSync(normalized,stored);
   const rgba=execFileSync(c.real,['-hide_banner','-loglevel','error','-threads','1','-f','png_pipe','-i',normalized,'-frames:v','1','-f','rawvideo','-pix_fmt','rgba','-threads','1','pipe:1'],{maxBuffer:3*1024**2});
   assert(rgba[3]>100&&rgba[3]<150,'transparency survives normalization');
+});
+
+async function otherPng(c) {
+  const file=path.join(c.root,'second.png');execFileSync(c.real,['-hide_banner','-loglevel','error','-f','lavfi','-i','color=c=green@0.7:s=48x24,format=rgba','-frames:v','1','-c:v','png','-threads','1','-y',file]);return fs.readFileSync(file);
+}
+test('PNG library lists names and thumbnails, deduplicates and reuses older uploads after restart', async t => {
+  const c=await fixture(t);await c.upload(undefined,'first-logo.png');const first=(await c.status()).overlay.imageVersion;
+  const secondBytes=await otherPng(c);await c.upload(secondBytes,'second-logo.png');const second=(await c.status()).overlay.imageVersion;assert.notEqual(first,second);
+  await c.upload(secondBytes,'second-logo.png');
+  const list=async()=> (await(await c.call('/api/overlay/images')).json()).images;
+  assert.equal((await list()).length,2);assert((await list()).some(i=>i.name==='first-logo.png'&&!i.selected));
+  for(const i of await list()){const response=await c.call('/api/overlay/images/'+i.id);assert.equal(response.status,200);assert.equal(response.headers.get('content-type'),'image/png');assert(!JSON.stringify(i).includes(c.data));}
+  await c.stop();await c.boot();assert.equal((await list()).length,2);
+  assert.equal((await c.call('/api/overlay/images/select',c.json({id:first}))).status,200);assert.equal((await c.status()).overlay.imageVersion,first);
+  const selected=await c.prepare();assert.equal(selected.prepared,true,selected.error);
+  assert.equal((await c.call('/api/overlay/images/select',c.json({id:second}))).status,200);assert.equal((await c.status()).overlay.prepared,false);
+  fs.unlinkSync(path.join(c.data,'overlay/images.json'));await c.stop();await c.boot();assert.equal((await list()).length,2,'pre-library PNGs are discovered without a manifest');
+  assert((await list()).every(i=>/^PNG-[a-f0-9]{8}\.png$/.test(i.name)));
+});
+test('idle owner may remove active PNG and all PNGs, clearing prepared cache without removing source videos', async t => {
+  const c=await fixture(t);await c.upload();const first=(await c.status()).overlay.imageVersion;
+  assert.equal((await c.prepare()).prepared,true);const cache=c.cache();assert(fs.existsSync(cache));
+  assert.equal((await c.call('/api/overlay/images/'+first,{method:'DELETE'})).status,200);
+  const after=(await c.status()).overlay;assert.equal(after.enabled,false);assert.equal(after.hasImage,false);assert(!fs.existsSync(cache));assert(fs.existsSync(c.video));
+  await c.upload();await c.upload(await otherPng(c));
+  assert.equal((await c.call('/api/overlay/images',{method:'DELETE'})).status,200);
+  assert.deepEqual((await(await c.call('/api/overlay/images')).json()).images,[]);assert.equal((await c.status()).overlay.enabled,false);
+  await c.stop();await c.boot();assert.equal((await c.status()).overlay.hasImage,false);assert(fs.existsSync(c.video));
+});
+test('all media deletion and PNG selection are refused while either TEST output is live', async t => {
+  const c=await fixture(t);await c.upload();const first=(await c.status()).overlay.imageVersion;await c.upload(await otherPng(c));const current=(await c.status()).overlay.imageVersion;
+  await c.configure({enabled:false});assert.equal((await c.call('/api/destinations/youtube/start',{method:'POST'})).status,200);
+  for(const route of ['/api/videos','/api/videos/legacy','/api/overlay/images','/api/overlay/images/'+first,'/api/overlay/images/'+current])assert.equal((await c.call(route,{method:'DELETE'})).status,409,route);
+  assert.equal((await c.call('/api/overlay/images/select',c.json({id:first}))).status,409);
+  assert.equal((await c.status()).destinations.youtube.desired,true);assert(fs.existsSync(c.video));
+  await c.call('/api/destinations/youtube/stop',{method:'POST'});await until(async()=>!(await c.status()).running);
+  assert.equal((await c.call('/api/videos/legacy',{method:'DELETE'})).status,200);assert.equal((await c.status()).hasVideo,false);
+});
+test('image library rejects traversal and symlinks; viewer reads thumbnails but cannot mutate or bulk-delete media', async t => {
+  const c=await fixture(t);await c.upload();const id=(await c.status()).overlay.imageVersion, fake='f'.repeat(64);
+  fs.symlinkSync(c.png,path.join(c.data,'overlay/logo-'+fake+'.png'));
+  assert.equal((await c.call('/api/overlay/images/'+fake)).status,404);assert.equal((await c.call('/api/overlay/images/select',c.json({id:'../secrets.json'}))).status,404);
+  assert.equal((await c.call('/api/overlay/images/'+fake,{method:'DELETE'})).status,404);
+  assert.equal((await(await c.call('/api/overlay/images')).json()).images.length,1);
+  await c.call('/api/preview-access',c.json({username:'viewer',password:'disposable-viewer-password'}));
+  const login=await c.call('/api/auth/login',{...c.json({username:'viewer',password:'disposable-viewer-password'}),admin:false});const headers={Cookie:login.headers.get('set-cookie').split(';')[0]};
+  for(const route of ['/api/overlay/images','/api/overlay/images/'+id])assert.equal((await c.call(route,{admin:false,headers})).status,200);
+  for(const [route,method] of [['/api/overlay/images/select','POST'],['/api/overlay/images','DELETE'],['/api/overlay/images/'+id,'DELETE'],['/api/videos','DELETE'],['/api/videos/legacy','DELETE']])assert.equal((await c.call(route,{admin:false,headers,method})).status,403);
+  assert.equal((await c.call('/api/overlay/images',{admin:false})).status,401);
+  fs.writeFileSync(c.marker,'');assert.equal((await c.call('/api/overlay/images',{method:'DELETE'})).status,503);assert.equal((await c.call('/api/overlay/images/select',c.json({id}))).status,503);
+});
+test('active PNG deletion failing config persistence preserves its image and prepared video', async t => {
+  const c=await fixture(t);await c.upload();assert.equal((await c.prepare()).prepared,true);const id=(await c.status()).overlay.imageVersion,cache=c.cache();
+  fs.writeFileSync(path.join(c.root,'fail-config'),'');assert.equal((await c.call('/api/overlay/images/'+id,{method:'DELETE'})).status,500);
+  assert.equal((await c.status()).overlay.imageVersion,id);assert.equal((await c.status()).overlay.prepared,true);assert(fs.existsSync(cache));assert.equal((await c.call('/api/overlay/images/'+id)).status,200);
+});
+
+test('PNG deletion restores active selection and names on unlink failure; failed index writes preserve files', async t => {
+  const c=await fixture(t);await c.upload(undefined,'keep-this-name.png');const id=(await c.status()).overlay.imageVersion;
+  for(const marker of ['fail-index','fail-image-unlink']){
+    fs.writeFileSync(path.join(c.root,marker),'');assert.equal((await c.call('/api/overlay/images/'+id,{method:'DELETE'})).status,500);
+    assert.equal((await c.status()).overlay.imageVersion,id);assert.equal((await c.call('/api/overlay/images/'+id)).status,200);
+    fs.unlinkSync(path.join(c.root,marker));await c.stop();await c.boot();assert.equal((await(await c.call('/api/overlay/images')).json()).images[0].name,'keep-this-name.png');
+  }
+});
+test('pending PNG deletion blocks starts, uploads and deployment until filesystem work finishes', async t => {
+  const c=await fixture(t);await c.upload();const id=(await c.status()).overlay.imageVersion;fs.writeFileSync(path.join(c.root,'delay-index'),'');
+  const pending=c.call('/api/overlay/images/'+id,{method:'DELETE'});
+  // Keep the socket open until publication is known to be pending; the server owns a separate mutation lease.
+  await until(()=>fs.existsSync(path.join(c.root,'index-entered')));
+  for(const [route,method] of [['/api/overlay/images','DELETE'],['/api/videos','DELETE'],['/api/start','POST']])assert.equal((await c.call(route,{method})).status,409);
+  assert.equal((await c.upload()).status,409);fs.writeFileSync(c.marker,'');assert.equal((await c.status()).drainReady,false);
+  fs.writeFileSync(path.join(c.root,'index-release'),'');assert.equal((await pending).status,200);await until(async()=>(await c.status()).drainReady);
 });
