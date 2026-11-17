@@ -193,3 +193,31 @@ for (const audio of ['aac', 'silent']) test('real FFmpeg: independent finish of 
   }
   assert.equal(c.saved().desired, false);
 });
+
+test('removing an idle destination key never stops the other live destination and survives restart', async t => {
+  for(const [idle,live] of [['twitch','youtube'],['youtube','twitch']]){
+    const c=await fixture(t);await c.call('destinations/'+idle+'/start');await c.call('destinations/'+live+'/start');
+    await until(()=>fs.existsSync(path.join(c.root,live+'.json'))&&fs.existsSync(path.join(c.root,idle+'.json')));
+    const other=c.record(live);
+    for(const platform of [idle,live])assert.equal((await c.call('destinations/'+platform+'/key',undefined,'DELETE')).status,409);
+    await c.call('destinations/'+idle+'/stop');await until(async()=>!(await c.status()).destinations[idle].running);
+    const route=idle==='twitch'?'key':'destinations/youtube/key';const deletion=await c.call(route,undefined,'DELETE');assert.equal(deletion.status,200);
+    const json=await deletion.json();assert(!JSON.stringify(json).includes(keys[idle]));
+    const status=await c.status();assert.equal(status.destinations[idle].hasKey,false);assert.equal(status.destinations[live].hasKey,true);assert.equal(status.destinations[live].running,true);assert.equal(c.record(live).pid,other.pid);process.kill(other.pid,0);
+    assert.equal((await c.call('destinations/'+idle+'/start')).status,400);
+    const stored=JSON.parse(fs.readFileSync(path.join(c.data,'secrets.json')));assert.equal(Object.hasOwn(stored,idle==='twitch'?'streamKey':'youtubeStreamKey'),false);assert.equal(stored[live==='twitch'?'streamKey':'youtubeStreamKey'],keys[live]);
+    await c.stopServer();await c.boot();assert.equal((await c.status()).destinations[idle].hasKey,false);await until(async()=>(await c.status()).destinations[live].running);
+    await c.call('destinations/'+live+'/stop');await c.stopServer();
+  }
+});
+test('simultaneous key deletions are durable and idempotent; invalid save requests cannot delete a key', async t => {
+  const c=await fixture(t);
+  for(const streamKey of [null,'',undefined])assert.equal((await c.call('key',{streamKey})).status,400);
+  assert.equal((await c.status()).destinations.twitch.hasKey,true);
+  const results=await Promise.all(['twitch','youtube'].map(id=>c.call('destinations/'+id+'/key',undefined,'DELETE')));assert(results.every(r=>r.status===200));
+  const saved=JSON.parse(fs.readFileSync(path.join(c.data,'secrets.json')));assert.deepEqual(saved,{});assert.equal(fs.statSync(path.join(c.data,'secrets.json')).mode&0o777,0o600);
+  assert.equal((await c.call('destinations/youtube/key',undefined,'DELETE')).status,200);
+  assert.equal((await c.call('destinations/unknown/key',undefined,'DELETE')).status,404);
+  for(const id of ['twitch','youtube'])assert.equal((await c.status()).destinations[id].hasKey,false);
+  fs.writeFileSync(c.marker,'');for(const route of ['key','destinations/twitch/key','destinations/youtube/key'])assert.equal((await c.call(route,undefined,'DELETE')).status,503);
+});
