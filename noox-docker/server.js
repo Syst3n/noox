@@ -683,7 +683,7 @@ app.post('/api/upload', (req, res) => {
 });
 function overlayIdle(res) {
   if (state.desired || anyChild() || Object.values(streams).some(stream => stream.starting)) {
-    res.status(409).json({ error: 'Pare as transmissões do TEST antes de alterar a imagem.' }); return false;
+    res.status(409).json({ error: 'Pare as transmissões do TEST antes de alterar ou excluir mídias.' }); return false;
   }
   if (uploading || libraryUpdating || overlays.busy) {
     res.status(409).json({ error: 'Aguarde o envio ou a preparação em andamento.' }); return false;

@@ -96,7 +96,7 @@ function renderImages(){
   const images=imageLibraryState?.images||[], locked=!!mediaLocked();
   $('deleteAllVideos').disabled=locked||!libraryState?.videos?.length;$('deleteAllImages').disabled=locked||!images.length;
   $('overlaySavedImage').disabled=locked||!images.length;
-  const key=JSON.stringify([images,locked]);if(key===imageRenderKey)return;imageRenderKey=key;
+  const key=JSON.stringify([images,locked]);if(key===imageRenderKey){$('overlaySavedImage').value=images.find(image=>image.selected)?.id||'';return;}imageRenderKey=key;
   const host=$('imageLibrary'), select=$('overlaySavedImage');host.replaceChildren();select.replaceChildren();
   const empty=document.createElement('option');empty.value='';empty.textContent=images.length?'Escolha uma imagem enviada':'Nenhuma imagem enviada';select.append(empty);
   if(!images.length){const text=document.createElement('p');text.className='library-empty';text.textContent='Nenhum PNG na biblioteca. Envie uma imagem para começar.';host.append(text)}
