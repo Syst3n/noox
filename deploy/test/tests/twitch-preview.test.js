@@ -22,8 +22,8 @@ function fixture({ width = 800, protocol = 'https:', fail = false } = {}) {
     setMuted(value) { this.muted = value; }
     pause() { this.pauses++; }
   }
-  for (const name of ['READY', 'ONLINE', 'OFFLINE', 'PLAYING', 'PLAYBACK_BLOCKED']) Player[name] = name;
-  const window = {};
+  for (const name of ['READY', 'ONLINE', 'OFFLINE', 'PLAYING', 'PLAYBACK_BLOCKED', 'PAUSE', 'ENDED']) Player[name] = name;
+  const window = { listeners: {}, addEventListener(name, fn) { this.listeners[name] = fn; } };
   const document = { hidden: false, listeners: {}, getElementById: element, createElement: () => element('script-' + scripts.length),
     addEventListener(name, fn) { this.listeners[name] = fn; },
     head: { append(script) { scripts.push(script); queueMicrotask(() => { if (fail) script.onerror(); else { window.Twitch = { Player }; script.onload(); } }); } } };
@@ -31,7 +31,7 @@ function fixture({ width = 800, protocol = 'https:', fail = false } = {}) {
     ResizeObserver: class { constructor(fn) { this.callback = fn; } observe() {} },
     setTimeout(fn, delay) { const id = ++timerId; timers.set(id, { fn, delay }); return id; }, clearTimeout(id) { timers.delete(id); } });
   const preview = new window.NooxTwitchPreview();
-  return { preview, scripts, players, document, element, timers, setWidth(v) { width = v; }, setFail(v) { fail = v; } };
+  return { preview, scripts, players, document, window, element, timers, setWidth(v) { width = v; }, setFail(v) { fail = v; } };
 }
 test('official player is read-only, HTTPS parent is explicit, muted/non-autoplay and public-channel events remain separate from encoder state', async () => {
   const c = fixture(); c.preview.setChannel('syst3nfps'); assert.equal(c.scripts.length, 0);
@@ -65,4 +65,28 @@ test('blocked SDK can be retried; changing channel discards stale events without
   current.listeners.ONLINE(); assert.match(c.element('twitchPreviewStatus').textContent, /ao vivo/);
   c.setWidth(390); c.preview.update(); assert.equal(c.element('twitchPlayer').children.length, 0);
   assert.equal(c.element('previewReload').disabled, true);
+});
+
+test('channel online and player ready never claim actual playback; only current PLAYING does', async () => {
+  const c=fixture();c.preview.setChannel('syst3nfps');c.preview.setVisible(true);await tick();const player=c.players[0],status=c.element('twitchPreviewStatus');
+  player.listeners.READY();assert.match(status.textContent,/Player carregado/);assert.doesNotMatch(status.textContent,/Reproduzindo/);
+  player.listeners.ONLINE();assert.match(status.textContent,/Canal ao vivo/);assert.match(status.textContent,/login ou idade/);assert.doesNotMatch(status.textContent,/Reproduzindo/);
+  player.listeners.PLAYING();assert.match(status.textContent,/Reproduzindo/);player.listeners.ONLINE();assert.match(status.textContent,/Reproduzindo/);
+  player.listeners.PAUSE();assert.match(status.textContent,/pausada/);assert.equal(c.preview.playing,false);
+  player.listeners.PLAYBACK_BLOCKED();assert.match(status.textContent,/bloqueada/);assert.match(status.textContent,/login ou idade/);
+  player.listeners.ENDED();assert.match(status.textContent,/encerrada/);
+  c.preview.setChannel('other_fixture');await tick();const current=c.players[1];current.listeners.READY();current.listeners.PLAYING();player.listeners.PAUSE();player.listeners.OFFLINE();assert.match(status.textContent,/Reproduzindo/,'stale callbacks cannot alter the current player');
+});
+test('returning from official Twitch login refreshes once, keeps muted/manual playback and does not infer authentication', async () => {
+  const c=fixture();c.preview.setChannel('syst3nfps');c.preview.setVisible(true);await tick();c.players[0].listeners.READY();
+  c.element('previewLogin').listeners.click();c.document.hidden=true;c.document.listeners.visibilitychange();assert.equal(c.players.length,1);
+  c.window.listeners.focus();assert.equal(c.players.length,1,'hidden page does not reload');
+  c.document.hidden=false;c.document.listeners.visibilitychange();await tick();assert.equal(c.players.length,2);
+  c.window.listeners.focus();c.document.listeners.visibilitychange();await tick();assert.equal(c.players.length,2,'focus/visibility duplicates do not remount twice');
+  const current=c.players[1];assert.equal(current.options.muted,true);assert.equal(current.options.autoplay,false);current.listeners.READY();assert.doesNotMatch(c.element('twitchPreviewStatus').textContent,/autenticado|conectado|Reproduzindo/i);
+});
+test('return from login while outside Studio defers remount until the user opens Studio', async () => {
+  const c=fixture();c.preview.setChannel('syst3nfps');c.preview.setVisible(true);await tick();c.players[0].listeners.READY();
+  c.element('previewLogin').listeners.click();c.preview.setVisible(false);c.window.listeners.focus();await tick();assert.equal(c.players.length,1);
+  c.preview.setVisible(true);await tick();assert.equal(c.players.length,2);c.preview.setVisible(true);await tick();assert.equal(c.players.length,2);
 });

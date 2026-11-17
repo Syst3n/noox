@@ -35,11 +35,15 @@
       this.link = document.getElementById('twitchChannelLink');
       this.label = document.getElementById('twitchChannelName');
       this.button = document.getElementById('previewReload');
+      this.login = document.getElementById('previewLogin');
       this.channel = ''; this.player = null; this.visible = false; this.loading = false; this.ready = false; this.generation = 0;
-      this.button.addEventListener('click', () => { this.unload(); this.update(); });
+      this.playing = false; this.loginPending = false;
+      this.button.addEventListener('click', () => { this.loginPending = false; this.unload(); this.update(); });
+      this.login.addEventListener('click', () => { this.loginPending = true; });
       this.observer = new ResizeObserver(() => this.update());
       this.observer.observe(this.container);
-      document.addEventListener('visibilitychange', () => { if (document.hidden) this.pause(); });
+      document.addEventListener('visibilitychange', () => { if (document.hidden) this.pause(); else this.resumeFromLogin(); });
+      window.addEventListener('focus', () => this.resumeFromLogin());
     }
     setChannel(channel) {
       const safe = typeof channel === 'string' && /^[a-z0-9_]{1,25}$/.test(channel) ? channel : '';
@@ -52,9 +56,13 @@
     }
     setVisible(visible) {
       this.visible = visible;
-      if (!visible) this.pause(); else this.update();
+      if (!visible) this.pause(); else { this.resumeFromLogin(); this.update(); }
     }
-    pause() { if (this.ready) { try { this.player.pause(); } catch {} } }
+    resumeFromLogin() {
+      if (!this.loginPending || !this.visible || document.hidden) return;
+      this.loginPending = false; this.unload(); this.update();
+    }
+    pause() { this.playing = false; if (this.ready) { try { this.player.pause(); } catch {} } }
     unload() {
       this.generation++; clearTimeout(this.readyTimer); this.pause();
       this.player = null; this.ready = false; this.loading = false; this.failed = false;
@@ -93,13 +101,18 @@
           if (!current()) return;
           clearTimeout(this.readyTimer); this.ready = true; this.loading = false; this.button.disabled = false;
           player.setMuted(true);
-          status('Prévia pronta. Clique no player para assistir.');
+          status('Player carregado. Clique para assistir; avisos de login ou idade são exibidos pela Twitch.');
           if (!this.visible || document.hidden) this.pause();
         });
-        player.addEventListener(Twitch.Player.ONLINE, () => status('Canal ao vivo na Twitch.'));
-        player.addEventListener(Twitch.Player.OFFLINE, () => status('Canal offline na Twitch.'));
-        player.addEventListener(Twitch.Player.PLAYING, () => { if (!this.visible || document.hidden) this.pause(); else status('Reproduzindo prévia da Twitch.'); });
-        player.addEventListener(Twitch.Player.PLAYBACK_BLOCKED, () => status('Clique no player para permitir a reprodução.'));
+        player.addEventListener(Twitch.Player.ONLINE, () => status(this.playing ? 'Reproduzindo prévia da Twitch.' : 'Canal ao vivo. Se o vídeo pedir login ou idade, use a ajuda abaixo.'));
+        player.addEventListener(Twitch.Player.OFFLINE, () => { if (!current()) return; this.playing = false; status('Canal offline na Twitch.'); });
+        player.addEventListener(Twitch.Player.PLAYING, () => {
+          if (!current()) return;
+          if (!this.visible || document.hidden) this.pause(); else { this.playing = true; status('Reproduzindo prévia da Twitch.'); }
+        });
+        player.addEventListener(Twitch.Player.PAUSE, () => { if (!current()) return; this.playing = false; status('Prévia pausada. Clique no player para assistir.'); });
+        player.addEventListener(Twitch.Player.ENDED, () => { if (!current()) return; this.playing = false; status('Reprodução encerrada. Recarregue a prévia se a live continuar.'); });
+        player.addEventListener(Twitch.Player.PLAYBACK_BLOCKED, () => { if (!current()) return; this.playing = false; status('Reprodução bloqueada. Clique no player; para avisos de login ou idade, consulte a ajuda abaixo.'); });
         this.readyTimer = setTimeout(() => {
           if (!current() || this.ready) return;
           this.loading = false; this.failed = true; this.button.disabled = false;
