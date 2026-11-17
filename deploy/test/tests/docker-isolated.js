@@ -16,7 +16,7 @@ let created=false,stage='prepare';
 (async()=>{
  try{
   fs.mkdirSync(path.join(dir,'app'));
-  for(const file of ['server.js','deploy-guard.js','overlay.js','public','node_modules'])fs.cpSync(path.join(source,file),path.join(dir,'app',file),{recursive:true});
+  for(const file of ['server.js','deploy-guard.js','overlay.js', 'live-overlay.js','public','node_modules'])fs.cpSync(path.join(source,file),path.join(dir,'app',file),{recursive:true});
   fs.mkdirSync(path.join(dir,'app/data'));
   fs.mkdirSync(path.join(dir,'data'));fs.mkdirSync(path.join(dir,'control'));
   fs.writeFileSync(path.join(dir,'data/state.json'),'{"desired":false,"playbackMode":"finish"}',{mode:0o600});

@@ -6,6 +6,7 @@ const fsp = require('fs/promises');
 const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
+const { createFeed } = require('./live-overlay');
 
 const guard = require('./deploy-guard')();
 const root = __dirname;
@@ -41,7 +42,7 @@ state.destinations = {
 };
 state.desired = Object.values(state.destinations).some(s => s.desired);
 const streams = Object.fromEntries(Object.keys(platforms).map(id => [id, {
-  child: null, restarter: null, startedAt: 0, starting: false, lastError: '', control: Promise.resolve(),
+  child: null, feed: null, liveSwitch: false, restarter: null, startedAt: 0, starting: false, lastError: '', control: Promise.resolve(),
   stats: { bitrateKbps: null, speed: null }
 }]));
 const anyChild = () => Object.values(streams).find(s => s.child)?.child || null;
@@ -328,7 +329,7 @@ const upload = multer({ dest: data, limits: { fileSize: 8 * 1024 * 1024 * 1024, 
 
 function probe(file) {
   return new Promise(resolve => {
-    const p = spawn('ffprobe', ['-v', 'error', '-protocol_whitelist', 'file,pipe', '-f', 'mov', '-enable_drefs', '0', '-use_absolute_path', '0', '-show_entries', 'format=duration:stream=codec_type,codec_name,width,height,avg_frame_rate,bit_rate', '-of', 'json', file]);
+    const p = spawn('ffprobe', ['-v', 'error', '-protocol_whitelist', 'file,pipe', '-f', 'mov', '-enable_drefs', '0', '-use_absolute_path', '0', '-show_data', '-show_entries', 'format=duration:stream=codec_type,codec_name,width,height,avg_frame_rate,bit_rate,pix_fmt,profile,level,sample_aspect_ratio,time_base,extradata,nb_frames', '-of', 'json', file]);
     let out = '';
     const timer = setTimeout(() => { p.kill('SIGKILL'); resolve(null); }, 8000);
     p.stdout.on('data', d => { out += d; if (out.length > 1024 * 1024) { p.kill('SIGKILL'); resolve(null); } });
@@ -358,6 +359,7 @@ async function startStream(id) {
   try {
     if (!selectedExists()) throw new Error('Selecione um MP4 válido antes de iniciar.');
     const activeVideoPath = overlays.playback(selectedSource());
+    const liveBundle = overlays.liveBundle(selectedSource());
     if (!hasKey(id)) throw new Error(`Configure a chave de transmissão do ${platform.name}.`);
     const meta = await probe(activeVideoPath);
     if (!meta) throw new Error('O MP4 não possui vídeo válido.');
@@ -373,19 +375,43 @@ async function startStream(id) {
     }
     if (guard.blocked() || !desired(id) || stopping) { scheduleRestart(id); return; }
     const modeAtStart = playbackMode();
-    const args = ['-hide_banner', '-loglevel', 'warning', '-progress', 'pipe:3', '-re'];
-    if (modeAtStart === 'loop') args.push('-stream_loop', '-1');
-    // Restrict only this file input; the output still uses the platform's RTMP(S).
-    args.push('-protocol_whitelist', 'file,pipe', '-f', 'mov', '-enable_drefs', '0', '-use_absolute_path', '0', '-i', activeVideoPath);
-    if (!meta.hasAudio) args.push('-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=48000');
-    args.push('-map', '0:v:0', '-map', meta.hasAudio ? '0:a:0' : '1:a:0',
-      '-c:v', 'copy', '-c:a', meta.hasAudio ? 'copy' : 'aac');
-    // Synthetic silence must end with the video in finish mode.
-    if (!meta.hasAudio && modeAtStart === 'finish') args.push('-shortest');
+    const args = ['-hide_banner', '-loglevel', 'warning', '-progress', 'pipe:3'];
+    if (liveBundle) {
+      // Explicit loop timestamps are supplied by the per-output feeder. Keep
+      // AAC on an independent continuous input; switches never restart audio.
+      args.push('-copyts', '-start_at_zero', '-re', '-probesize', '32768', '-analyzeduration', '1000000',
+        '-threads', '1', '-protocol_whitelist', 'pipe', '-f', 'mpegts', '-i', 'pipe:0');
+      if (liveBundle.hasAudio) {
+        args.push('-re');
+        if (modeAtStart === 'loop') args.push('-stream_loop', '-1');
+        args.push('-threads', '1', '-protocol_whitelist', 'file,pipe', '-f', 'mov', '-enable_drefs', '0', '-use_absolute_path', '0',
+          '-i', path.join(liveBundle.folder, 'clean.mp4'));
+      } else args.push('-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=48000');
+      args.push('-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', liveBundle.hasAudio ? 'copy' : 'aac', '-threads', '1');
+      if (modeAtStart === 'finish') args.push('-t', String(liveBundle.duration));
+    } else {
+      args.push('-re');
+      if (modeAtStart === 'loop') args.push('-stream_loop', '-1');
+      // Restrict only this file input; the output still uses the platform's RTMP(S).
+      args.push('-protocol_whitelist', 'file,pipe', '-f', 'mov', '-enable_drefs', '0', '-use_absolute_path', '0', '-i', activeVideoPath);
+      if (!meta.hasAudio) args.push('-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=48000');
+      args.push('-map', '0:v:0', '-map', meta.hasAudio ? '0:a:0' : '1:a:0',
+        '-c:v', 'copy', '-c:a', meta.hasAudio ? 'copy' : 'aac');
+      if (!meta.hasAudio && modeAtStart === 'finish') args.push('-shortest');
+    }
     args.push('-f', 'flv', platform.url + secrets[platform.key]);
     stream.lastError = '';
     log(`[${platform.name}] Iniciando FFmpeg (cópia H.264, sem recodificar vídeo).`);
-    const p = spawn('ffmpeg', args, { stdio: ['ignore', 'ignore', 'pipe', 'pipe'] });
+    const p = spawn('ffmpeg', args, { stdio: [liveBundle ? 'pipe' : 'ignore', 'ignore', 'pipe', 'pipe'] });
+    stream.liveSwitch = !!liveBundle;
+    if (liveBundle) {
+      stream.feed = createFeed(liveBundle, p.stdin, { enabled: () => overlays.enabled(), loop: modeAtStart === 'loop' });
+      stream.feed.done.catch(() => {
+        if (stream.child !== p || p.nooxStopRequested) return;
+        stream.lastError = 'Falha na leitura do vídeo preparado. Confira a preparação do PNG.';
+        log(`[${platform.name}] ${stream.lastError}`); stopChild(id);
+      });
+    }
     stream.stats = { bitrateKbps: null, speed: null };
     let progressBuffer = '';
     p.stdio[3].setEncoding('utf8');
@@ -422,6 +448,7 @@ async function startStream(id) {
       clearTimeout(p.nooxKillTimer);
       if (stderr) log(`[${platform.name}] ${stderr.trim()}`);
       if (stream.child !== p) return;
+      stream.feed?.stop(); stream.feed = null; stream.liveSwitch = false;
       stream.child = null;
       log(`[${platform.name}] FFmpeg encerrado (código ${code}).`);
       if (desired(id) && !stopping && !p.nooxStopRequested && modeAtStart === 'finish' && code === 0) {
@@ -442,6 +469,7 @@ function stopChild(id) {
   if (stream.child && !stream.child.nooxStopRequested) {
     const p = stream.child;
     p.nooxStopRequested = true;
+    stream.feed?.stop();
     p.kill('SIGTERM');
     p.nooxKillTimer = setTimeout(() => { if (stream.child === p) p.kill('SIGKILL'); }, 5000);
     p.nooxKillTimer.unref();
@@ -450,7 +478,7 @@ function stopChild(id) {
 function destinationStatus(id) {
   const s = streams[id];
   return { running: !!s.child && s.child.exitCode === null, desired: desired(id), starting: s.starting,
-    stopping: !!s.child && !desired(id), hasKey: hasKey(id), startedAt: s.child ? s.startedAt : null, lastError: s.lastError };
+    stopping: !!s.child && !desired(id), liveOverlay: !!s.child && s.liveSwitch, hasKey: hasKey(id), startedAt: s.child ? s.startedAt : null, lastError: s.lastError };
 }
 const readCgroup = filename => { try { return fs.readFileSync(filename, 'utf8').trim(); } catch { return null; } };
 let previousCpu = null;
@@ -728,6 +756,19 @@ async function changeImages(req, res, next) {
 app.post('/api/overlay/images/select', changeImages);
 app.delete('/api/overlay/images', changeImages);
 app.delete('/api/overlay/images/:id', changeImages);
+app.post('/api/overlay/visibility', async (req, res, next) => {
+  const release = guard.mutation(); if (!release) return res.status(503).json({ error: 'Atualização TEST em andamento.' });
+  try {
+    if (typeof req.body?.enabled !== 'boolean') return res.status(400).json({ error: 'Escolha ativar ou desativar o PNG.' });
+    if (uploading || libraryUpdating || overlays.busy) return res.status(409).json({ error: 'Aguarde a operação de mídia em andamento.' });
+    if (!overlays.status(selectedSource()).liveSwitchPrepared) return res.status(409).json({ error: 'Prepare as versões com e sem PNG antes de iniciar.' });
+    if (Object.entries(streams).some(([id, s]) => s.starting || ((s.child || desired(id)) && !s.liveSwitch)))
+      return res.status(409).json({ error: 'Esta transmissão começou sem a troca de PNG preparada. Encerre apenas as saídas do TEST e prepare antes da próxima live.' });
+    await overlays.toggle(req.body.enabled);
+    res.json({ ok: true, ...overlays.status(selectedSource()) });
+  } catch (e) { if (e.status) res.status(e.status).json({ error: e.message }); else next(e); }
+  finally { release(); }
+});
 app.post('/api/overlay', async (req, res, next) => {
   if (!overlayIdle(res)) return;
   const release = guard.mutation(); if (!release) return res.status(503).json({ error: 'Atualização TEST em andamento.' });

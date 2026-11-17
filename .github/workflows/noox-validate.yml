@@ -156,6 +156,15 @@ jobs:
           node deploy/test/tests/transaction-docker.js
           NOOX_TRANSACTION_CORE=v2 node deploy/test/tests/transaction-docker.js
           node deploy/test/tests/initial-migration-docker.js
+      - name: Verify live PNG with FFmpeg from the application image and real CPU/memory limits
+        timeout-minutes: 6
+        run: |
+          docker build --tag noox-live-png-ci noox-docker
+          docker run --rm --network none --cpus 1 --memory 512m --pids-limit 128 \
+            --cap-drop ALL --security-opt no-new-privileges:true \
+            --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/proof,readonly" \
+            --workdir /proof --env NOOX_LIVE_PNG_HD_PROOF=1 --entrypoint node \
+            noox-live-png-ci --test deploy/test/tests/live-overlay-http.test.js
       - name: Validar sintaxe do servidor
         run: node --check noox-docker/server.js
       - name: Validar sintaxe do JavaScript do painel

@@ -1,3 +1,5 @@
+> A ativação/desativação durante a live foi atualizada: veja [LIVE-PNG.md](LIVE-PNG.md). Os bloqueios abaixo continuam válidos para trocar arquivos, canto/tamanho e preparar mídias.
+
 # PNG compartilhado nas lives do TEST
 
 No painel, abra Configurações → Imagem na live. Ao selecionar um PNG de até 30 MB e 4096 × 4096 pixels, a prévia aparece imediatamente no navegador. A seleção não envia nem aplica a imagem à live: use Enviar PNG para salvá-la. Escolha um dos quatro cantos e um tamanho máximo entre 10% e 30% do vídeo; salve os ajustes e use Preparar vídeo com PNG. Quando aparecer Pronto, Twitch e YouTube podem ser iniciados separadamente usando a mesma cópia preparada. A transparência e a proporção da imagem são preservadas. A prévia do painel ilustra a posição, sem simular o vídeo original.
@@ -8,7 +10,7 @@ Não há recodificação durante as lives: as duas saídas continuam com H.264 p
 
 O original não é modificado nem apagado. O áudio AAC é copiado para o MP4 preparado. O vídeo preparado usa H.264 até 1080p e limite de 6 Mbps; a codificação pode alterar a qualidade em relação ao original. Arquivos sem áudio continuam compatíveis com a inserção de silêncio feita ao iniciar uma saída. As configurações de loop/finalização e os controles independentes das plataformas permanecem iguais.
 
-A imagem, canto, tamanho ou seleção de outro MP4 invalidam a preparação anterior. Desativar o PNG permite usar o original imediatamente; reativar os mesmos ajustes pode reutilizar a cópia existente. As mudanças de imagem e preparação exigem que as duas saídas do TEST estejam paradas. Elas não param transmissões automaticamente e não operam o MAIN.
+A imagem, canto, tamanho ou seleção de outro MP4 invalidam a preparação anterior. Desativar o PNG permite usar o original imediatamente; reativar os mesmos ajustes pode reutilizar a cópia existente. Trocar o arquivo da imagem, canto/tamanho ou preparar mídias exige que as duas saídas do TEST estejam paradas; a visibilidade pode ser alterada durante uma live iniciada com as variantes preparadas. Elas não param transmissões automaticamente e não operam o MAIN.
 
 ## Persistência, cancelamento e limites
 
@@ -33,4 +35,4 @@ Vídeos selecionados e o primeiro `data/video.mp4` também podem ser excluídos,
 
 Todas as exclusões e trocas de PNG exigem as duas saídas do TEST paradas, sem início/reconexão desejada. Upload, preparação e outras gravações em andamento também bloqueiam operações concorrentes. O acesso de visualização não pode alterar nem excluir mídia. As rotas mantêm as proteções de sessão, origem e drenagem de implantação. A implantação e as alterações continuam restritas ao TEST; MAIN exige aprovação separada do proprietário.
 
-A opção Usar PNG nas duas plataformas, no Studio, salva a ativação/desativação imediatamente. Desativar mantém o PNG na biblioteca e usa o MP4 original; reativar reutiliza a cópia preparada quando ainda válida ou exige nova preparação. A troca de vídeo também é salva diretamente no seletor do Studio. Os seletores e o controle de ativação respeitam os mesmos bloqueios de live, gravação, preparação, atualização e acesso somente de visualização.
+A opção Usar PNG nas duas plataformas, no Studio, salva a ativação/desativação imediatamente. Com as variantes preparadas antes do início, pode ser alterada durante a live; o emissor alterna a variante sem encerrar a conexão. Sem preparação válida, o modo desativado usa o original e não permite ativar PNG em execução. A troca de vídeo também é salva diretamente no seletor do Studio. Os seletores respeitam os bloqueios de live. O controle de ativação pode ser usado durante a live preparada e mantém os bloqueios de gravação, preparação, atualização e acesso somente de visualização.

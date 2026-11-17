@@ -5,5 +5,6 @@
 !server.js
 !deploy-guard.js
 !overlay.js
+!live-overlay.js
 !public/
 !public/**

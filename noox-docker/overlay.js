@@ -5,6 +5,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const os = require('node:os');
 const { spawn } = require('node:child_process');
+const { readManifest } = require('./live-overlay');
 const POSITIONS = ['top-left', 'top-right', 'bottom-left', 'bottom-right'];
 const SIZES = [10, 15, 20, 25, 30];
 const HASH = /^[a-f0-9]{64}$/;
@@ -28,6 +29,7 @@ module.exports = function createOverlay({ data, saveJson, probe, log }) {
   } catch (e) { if (e.code !== 'ENOENT') { invalid = true; error = 'A configuração do PNG precisa ser salva novamente.'; } }
   const logoPath = () => config.imageHash && HASH.test(config.imageHash) ? path.join(directory, 'logo-' + config.imageHash + '.png') : null;
   const cachePath = key => HASH.test(key || '') ? path.join(directory, 'cache-' + key + '.mp4') : null;
+  const bundlePath = key => HASH.test(key || '') ? path.join(directory, 'bundle-' + key) : null;
   const hasImage = () => !!logoPath() && !!regular(logoPath());
   const imagePath = id => typeof id === 'string' && HASH.test(id) && regular(path.join(directory, 'logo-' + id + '.png')) ? path.join(directory, 'logo-' + id + '.png') : null;
   function images() {
@@ -48,11 +50,11 @@ module.exports = function createOverlay({ data, saveJson, probe, log }) {
   function keyFor(source) {
     if (!source || !config.imageHash) return null;
     const s = regular(source.path); if (!s) return null;
-    return hash(JSON.stringify({ version: 1, id: source.id, bytes: s.size, modified: s.mtimeMs, image: config.imageHash, position: config.position, size: config.size }));
+    return hash(JSON.stringify({ version: 2, id: source.id, bytes: s.size, modified: s.mtimeMs, image: config.imageHash, position: config.position, size: config.size }));
   }
-  const prepared = source => !invalid && hasImage() && !!config.cache && config.cache === keyFor(source) && (regular(cachePath(config.cache))?.size || 0) > 0;
+  const prepared = source => !invalid && hasImage() && !!config.cache && config.cache === keyFor(source) && (regular(cachePath(config.cache))?.size || 0) > 0 && !!regular(path.join(bundlePath(config.cache), 'manifest.json'));
   const status = source => ({ enabled: config.enabled || invalid, position: config.position, size: config.size, hasImage: hasImage(),
-    imageVersion: config.imageHash, prepared: !!prepared(source), ready: !invalid && (!config.enabled || !!prepared(source)),
+    imageVersion: config.imageHash, liveSwitchPrepared: !!prepared(source), prepared: !!prepared(source), ready: !invalid && (!config.enabled || !!prepared(source)),
     busy: !!task || updating, preparing: task?.kind === 'render', cancelling: !!task?.cancelled,
     progress: task?.kind === 'render' ? task.progress : prepared(source) ? 100 : 0, phase, error });
   async function persist(next) { await saveJson(configFile, next); config = next; invalid = false; }
@@ -65,6 +67,21 @@ module.exports = function createOverlay({ data, saveJson, probe, log }) {
   if (fs.existsSync(directory)) for (const name of fs.readdirSync(directory)) {
     if (/^\.work-[a-f0-9-]{36}\.(png|mp4)$/.test(name) || (/^cache-[a-f0-9]{64}\.mp4$/.test(name) && name !== 'cache-' + config.cache + '.mp4' && !invalid)) {
       try { if (regular(path.join(directory, name))) fs.unlinkSync(path.join(directory, name)); } catch {}
+    }
+  }
+  async function removeCache(key) {
+    if (!HASH.test(key || '')) return;
+    await fsp.rm(cachePath(key), { force: true });
+    await fsp.rm(bundlePath(key), { recursive: true, force: true });
+  }
+  function bytesIn(file) {
+    const stat = fs.lstatSync(file);
+    if (stat.isSymbolicLink()) throw failure('Arquivo de preparação inválido.');
+    return stat.isDirectory() ? fs.readdirSync(file).reduce((n, name) => n + bytesIn(path.join(file, name)), 0) : stat.size;
+  }
+  if (fs.existsSync(directory)) for (const name of fs.readdirSync(directory)) {
+    if (/^\.work-[a-f0-9-]{36}\.bundle$/.test(name) || (/^bundle-[a-f0-9]{64}$/.test(name) && name !== 'bundle-' + config.cache && !invalid)) {
+      try { const file = path.join(directory, name); if (!fs.lstatSync(file).isSymbolicLink()) fs.rmSync(file, { recursive: true, force: true }); } catch {}
     }
   }
   function abort(job) {
@@ -84,13 +101,15 @@ module.exports = function createOverlay({ data, saveJson, probe, log }) {
       function pause() { if (!settled && !job.cancelled) { child.kill('SIGSTOP'); job.quotaTimer = setTimeout(resume, 150); } }
       function resume() { if (!settled && !job.cancelled) { child.kill('SIGCONT'); job.quotaTimer = setTimeout(pause, 50); } }
       job.quotaTimer = setTimeout(pause, 50);
-      const timeout = setTimeout(() => { job.reason = 'A preparação excedeu o tempo máximo.'; abort(job); }, job.kind === 'image' ? 60000 : 24 * 60 * 60 * 1000);
+      const timeout = setTimeout(() => { job.reason = 'A preparação excedeu o tempo máximo.'; abort(job); }, Math.max(1, job.deadline - Date.now()));
       const diskTimer = setInterval(async () => {
         if (inspecting || settled) return; inspecting = true;
         try {
-          const disk = await fsp.statfs(directory), size = regular(output)?.size || 0;
+          const disk = await fsp.statfs(directory);
+          if (settled) return; // A completed stage must not abort its successor.
+          const size = fs.existsSync(output) ? bytesIn(output) : 0;
           if (disk.bavail * disk.bsize < RESERVE || size > MAX_OUTPUT) { job.reason = 'A preparação atingiu o limite de armazenamento.'; abort(job); }
-        } catch { job.reason = 'Não foi possível verificar o armazenamento.'; abort(job); }
+        } catch { if (!settled) { job.reason = 'Não foi possível verificar o armazenamento.'; abort(job); } }
         finally { inspecting = false; }
       }, 2000);
       function finish(err) {
@@ -106,7 +125,7 @@ module.exports = function createOverlay({ data, saveJson, probe, log }) {
         let end; while ((end = progress.indexOf('\n')) >= 0) {
           const line = progress.slice(0, end); progress = progress.slice(end + 1);
           if (line.startsWith('out_time_us=') && duration > 0) {
-            const n = Number(line.slice(12)); if (Number.isFinite(n)) job.progress = Math.min(99, Math.max(0, Math.floor(n / 1e6 / duration * 100)));
+            const n = Number(line.slice(12)); if (Number.isFinite(n)) job.progress = Math.min(99, Math.max(0, Math.floor((job.range?.[0] || 0) + Math.min(1, n / 1e6 / duration) * (job.range?.[1] || 100))));
           }
         }
       });
@@ -114,7 +133,7 @@ module.exports = function createOverlay({ data, saveJson, probe, log }) {
   }
   function startTask(kind, operation) {
     if (task || updating) throw failure('Aguarde a operação do PNG em andamento.', 409);
-    const job = { kind, cancelled: false, progress: 0, child: null, promise: null }; task = job; error = ''; phase = kind;
+    const job = { kind, deadline: Date.now() + (kind === 'image' ? 60000 : 24 * 60 * 60 * 1000), cancelled: false, progress: 0, child: null, promise: null }; task = job; error = ''; phase = kind;
     job.promise = Promise.resolve().then(() => operation(job)).then(() => { phase = 'ready'; }, e => {
       phase = job.cancelled && !job.reason ? 'cancelled' : 'failed'; error = phase === 'cancelled' ? '' : e.status ? e.message : 'Não foi possível salvar os arquivos do PNG. Verifique o armazenamento.';
       log(phase === 'cancelled' ? 'Preparação do PNG cancelada.' : 'PNG: ' + error); throw e;
@@ -150,11 +169,11 @@ module.exports = function createOverlay({ data, saveJson, probe, log }) {
           await fsp.unlink(imagePath(target.id));
         } catch (e) { await Promise.allSettled([persist(previous), saveJson(imageIndex, imageNames)]); throw e; }
         imageNames = names;
-        if (target.id === previous.imageHash && previous.cache) await fsp.rm(cachePath(previous.cache), { force: true }).catch(() => {});
+        if (target.id === previous.imageHash && previous.cache) await removeCache(previous.cache).catch(() => {});
       }
       if (id === null && (config.enabled || config.imageHash || config.cache || invalid)) {
         const previous = config.cache; await persist({ ...config, enabled: false, imageHash: null, cache: null });
-        if (previous) await fsp.rm(cachePath(previous), { force: true }).catch(() => {});
+        if (previous) await removeCache(previous).catch(() => {});
       }
       error = ''; return targets.length;
     } finally { updating = false; }
@@ -162,7 +181,7 @@ module.exports = function createOverlay({ data, saveJson, probe, log }) {
   async function discardCache() {
     if (task || updating) throw failure('Aguarde a operação do PNG em andamento.', 409);
     updating = true;
-    try { const previous = config.cache; await persist({ ...config, cache: null }); if (previous) await fsp.rm(cachePath(previous), { force: true }); }
+    try { const previous = config.cache; await persist({ ...config, cache: null }); if (previous) await removeCache(previous); }
     finally { updating = false; }
   }
   function upload(file, name) {
@@ -196,30 +215,84 @@ module.exports = function createOverlay({ data, saveJson, probe, log }) {
       const v = meta?.video, duration = meta?.duration;
       const rate = (v?.avg_frame_rate || '').split('/').map(Number), fps = rate[1] ? rate[0] / rate[1] : 0;
       if (!v || v.codec_name !== 'h264' || !Number.isInteger(v.width) || !Number.isInteger(v.height) || v.width <= 0 || v.height <= 0 ||
-        v.width > 1920 || v.height > 1080 || v.width % 2 || v.height % 2 || !Number.isFinite(fps) || fps < 24 || fps > 60.1 || !duration ||
+        v.width > 1920 || v.height > 1080 || v.width % 2 || v.height % 2 || !Number.isFinite(fps) || fps < 24 || fps > 60.1 || !duration || duration > 86400 ||
         (meta.hasAudio && meta.audio?.codec_name !== 'aac')) throw failure('Prepare um MP4 H.264/AAC até 1080p, com dimensões pares e 24–60 FPS.');
-      await ensureSpace(Math.min(MAX_OUTPUT, Math.max(source.size, duration * 900000)));
-      const tmp = path.join(directory, '.work-' + crypto.randomUUID() + '.mp4'), output = cachePath(key);
+      // Two matched encodes plus TS segments; the combined work is capped at 8 GiB.
+      await ensureSpace(Math.min(MAX_OUTPUT, Math.max(source.size * 4, duration * 3200000)));
+      const work = path.join(directory, '.work-' + crypto.randomUUID() + '.bundle'), output = cachePath(key);
+      await fsp.mkdir(work, { mode: 0o700 });
       const margin = Math.max(2, Math.round(Math.min(v.width, v.height) * .025));
       const x = config.position.endsWith('right') ? 'W-w-' + margin : margin;
       const y = config.position.startsWith('bottom') ? 'H-h-' + margin : margin;
-      const filter = `[1:v]scale=${Math.max(2, Math.floor(v.width * config.size / 100))}:${Math.max(2, Math.floor(v.height * config.size / 100))}:force_original_aspect_ratio=decrease,format=rgba[logo];[0:v][logo]overlay=${x}:${y}:eof_action=repeat:repeatlast=1,format=yuv420p[v]`;
+      const normal = `fps=${v.avg_frame_rate},setpts=PTS-STARTPTS,format=yuv420p`;
+      const filter = `[0:v]${normal}[base];[1:v]scale=${Math.max(2, Math.floor(v.width * config.size / 100))}:${Math.max(2, Math.floor(v.height * config.size / 100))}:force_original_aspect_ratio=decrease,format=rgba[logo];[base][logo]overlay=${x}:${y}:eof_action=repeat:repeatlast=1,format=yuv420p[v]`;
+      const input = ['-threads', '1', '-protocol_whitelist', 'file,pipe', '-f', 'mov', '-enable_drefs', '0', '-use_absolute_path', '0', '-i', source.path];
+      const encode = ['-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '22', '-maxrate', '6000k', '-bufsize', '12000k', '-threads', '1',
+        '-g', String(Math.round(fps)), '-keyint_min', String(Math.round(fps)), '-sc_threshold', '0', '-bf', '0', '-flags', '+cgop',
+        '-c:a', 'copy', '-map_metadata', '-1', '-movflags', '+faststart', '-f', 'mp4'];
+      const clean = path.join(work, 'clean.mp4'), marked = path.join(work, 'marked.mp4');
+      let published = false;
       try {
-        await run(['-threads', '1', '-protocol_whitelist', 'file,pipe', '-f', 'mov', '-enable_drefs', '0', '-use_absolute_path', '0', '-i', source.path,
-          '-threads', '1', '-protocol_whitelist', 'file,pipe', '-f', 'png_pipe', '-i', logoPath(), '-filter_complex_threads', '1', '-filter_complex', filter,
-          '-map', '[v]', '-map', '0:a:0?', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '22', '-maxrate', '6000k', '-bufsize', '12000k', '-threads', '1',
-          '-g', String(Math.round(fps * 2)), '-c:a', 'copy', '-movflags', '+faststart', '-f', 'mp4', tmp], job, tmp, duration);
-        if (job.cancelled || keyFor(source) !== key || (regular(tmp)?.size || Infinity) > MAX_OUTPUT) throw failure('A mídia mudou ou atingiu o limite durante a preparação.');
-        await fsp.chmod(tmp, 0o600);
-        const checked = await probe(tmp);
-        if (job.cancelled || !checked || !checked.duration || Math.abs(checked.duration - duration) > 1) throw failure('A duração do vídeo preparado não pôde ser validada.');
-        await fsp.rename(tmp, output); await persist({ ...config, cache: key });
-        if (previous && previous !== key) await fsp.rm(cachePath(previous), { force: true }).catch(() => {});
-        log('MP4 com PNG preparado para Twitch e YouTube.');
-      } finally { await fsp.rm(tmp, { force: true }).catch(() => {}); }
+        job.range = [0, 45];
+        await run([...input, '-vf', normal, '-map', '0:v:0', '-map', '0:a:0?', ...encode, clean], job, work, duration);
+        job.range = [45, 45];
+        await run([...input, '-threads', '1', '-protocol_whitelist', 'file,pipe', '-f', 'png_pipe', '-i', logoPath(),
+          '-filter_complex', filter, '-map', '[v]', '-map', '0:a:0?', ...encode, marked], job, work, duration);
+        const checked = await probe(clean), markedMeta = await probe(marked);
+        if (!checked?.duration || !markedMeta?.duration || Math.abs(checked.duration - duration) > .1 ||
+            Math.abs(checked.duration - markedMeta.duration) > .002) throw failure('As versões preparadas não ficaram sincronizadas. Verifique o MP4.');
+        const fields = ['codec_name', 'width', 'height', 'avg_frame_rate', 'pix_fmt', 'profile', 'level', 'sample_aspect_ratio', 'time_base', 'extradata', 'nb_frames'];
+        if (!checked.video.extradata || fields.some(field => checked.video[field] !== markedMeta.video[field])) throw failure('As versões H.264 não são compatíveis para troca. Prepare novamente.');
+        const lists = {};
+        for (const [variant, file] of [['off', clean], ['on', marked]]) {
+          job.range = variant === 'off' ? [90, 5] : [95, 4];
+          const list = path.join(work, variant + '.csv');
+          await run(['-threads', '1', '-protocol_whitelist', 'file,pipe', '-f', 'mov', '-enable_drefs', '0', '-use_absolute_path', '0', '-i', file,
+            '-map', '0:v:0', '-an', '-c:v', 'copy', '-f', 'segment', '-segment_time', String(Math.round(fps) / fps), '-segment_time_delta', String(.5 / fps), '-segment_format', 'mpegts',
+            '-segment_format_options', 'mpegts_copyts=1', '-reset_timestamps', '0', '-segment_list', list, '-segment_list_type', 'csv',
+            path.join(work, variant + '-%06d.ts')], job, work, duration);
+          lists[variant] = (await fsp.readFile(list, 'utf8')).trim().split('\n').map(line => {
+            const fields = line.split(',');
+            if (fields.length !== 3) throw failure('Segmentação inválida.');
+            return { name: fields[0], start: Number(fields[1]), end: Number(fields[2]) };
+          });
+          await fsp.rm(list);
+        }
+        if (lists.on.length !== lists.off.length) throw failure('Os trechos preparados não correspondem.');
+        const segments = lists.on.map((s, index) => {
+          const off = lists.off[index];
+          if (Math.abs(s.start - off.start) > .0001 || Math.abs(s.end - off.end) > .0001) throw failure('Os trechos preparados não estão sincronizados.');
+          return { start: s.start, end: s.end, on: s.name, off: off.name,
+            onBytes: regular(path.join(work, s.name))?.size, offBytes: regular(path.join(work, off.name))?.size };
+        });
+        await saveJson(path.join(work, 'manifest.json'), { version: 1, duration: checked.duration, hasAudio: checked.hasAudio, segments });
+        readManifest(work);
+        if (job.cancelled || keyFor(source) !== key || bytesIn(work) > MAX_OUTPUT) throw failure('A mídia mudou ou atingiu o limite durante a preparação.');
+        for (const name of await fsp.readdir(work)) await fsp.chmod(path.join(work, name), 0o600);
+        // Publish the bundle first and the configuration last. An interrupted job
+        // cannot make a partial bundle active or replace the preceding cache.
+        if (fs.existsSync(bundlePath(key))) await removeCache(key);
+        await fsp.rename(work, bundlePath(key)); published = true;
+        await fsp.rename(path.join(bundlePath(key), 'marked.mp4'), output);
+        await persist({ ...config, cache: key });
+        if (previous && previous !== key) await removeCache(previous).catch(() => {});
+        log('Versões com e sem PNG preparadas para troca durante a live.');
+      } catch (e) {
+        if (published && config.cache !== key) await removeCache(key).catch(() => {});
+        throw e;
+      } finally { await fsp.rm(work, { recursive: true, force: true }).catch(() => {}); }
+
     });
   }
   return { status, configure, upload, prepare, images, selectImage, removeImages, discardCache, imagePath: id => id === undefined ? hasImage() ? logoPath() : null : imagePath(id),
+    enabled() { return config.enabled; },
+    liveBundle(source) { return prepared(source) ? readManifest(bundlePath(config.cache)) : null; },
+    async toggle(enabled) {
+      if (typeof enabled !== 'boolean') throw failure('Escolha ativar ou desativar o PNG.');
+      if (task || updating) throw failure('Aguarde a operação do PNG em andamento.', 409);
+      updating = true;
+      try { await persist({ ...config, enabled }); error = ''; } finally { updating = false; }
+    },
     get busy() { return !!task || updating; },
     playback(source) { if (invalid) throw failure(error, 409); if (!config.enabled) return source?.path; if (!prepared(source)) throw failure('Prepare o vídeo com PNG antes de iniciar a live.', 409); return cachePath(config.cache); },
     cancel() { if (task?.kind === 'render') abort(task); },
