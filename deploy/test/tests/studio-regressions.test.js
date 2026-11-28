@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const net = require('node:net');
+const http = require('node:http');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
 const source = path.resolve(__dirname, '../../../noox-docker');
@@ -20,7 +21,8 @@ async function fixture(t, documents = {}) {
     fs.writeFileSync(path.join(data, name), JSON.stringify(value));
   // Faults affect this disposable child only. No production fault switches are introduced.
   fs.writeFileSync(path.join(root, 'faults.cjs'), `const fs=require('fs'),fsp=require('fs/promises'),path=require('path');
-    const root=__dirname,rename=fsp.rename,unlink=fsp.unlink;
+    const root=__dirname,rename=fsp.rename,unlink=fsp.unlink,statfs=fsp.statfs;
+    fsp.statfs=async function(dir){if(dir===path.join(root,'data')){const budget=path.join(root,'disk-budget');if(fs.existsSync(budget))return {bavail:Number(fs.readFileSync(budget)),bsize:1};}return statfs.call(this,dir);};
     fsp.rename=async function(from,to){const file=path.basename(to);if(fs.existsSync(path.join(root,'delay-'+file))){fs.writeFileSync(path.join(root,'entered'),'');for(let n=0;n<500&&!fs.existsSync(path.join(root,'release'));n++)await new Promise(r=>setTimeout(r,10));}if(file==='secrets.json'&&fs.existsSync(path.join(root,'fail-next-secrets'))){fs.unlinkSync(path.join(root,'fail-next-secrets'));throw Object.assign(new Error('fixture secret write failure'),{code:'EIO'});}if(fs.existsSync(path.join(root,'fail-'+file)))throw Object.assign(new Error('fixture disk failure'),{code:'EIO'});return rename.call(this,from,to)};
     fsp.unlink=async function(file){if(fs.existsSync(path.join(root,'fail-unlink')))throw Object.assign(new Error('fixture unlink failure'),{code:'EIO'});return unlink.call(this,file)};`);
   const holder = net.createServer(); holder.listen(0, '127.0.0.1'); await once(holder, 'listening');
@@ -99,6 +101,66 @@ test('a completed upload remains successful when automatic selection cannot be s
   fs.unlinkSync(path.join(c.root, 'fail-state.json'));
   assert.equal((await c.call('/api/videos/select', { id: result.id })).status, 200);
 });
+test('a video larger than 8 GiB can begin uploading, and disconnecting cleans up the temporary file', async t => {
+  const c = await fixture(t);
+  fs.writeFileSync(path.join(c.root, 'disk-budget'), String(16 * 1024 ** 3));
+  const request = http.request(c.base + '/api/upload', { method: 'POST', headers: {
+    Authorization: c.auth, 'Content-Type': 'multipart/form-data; boundary=noox', 'Content-Length': String(9 * 1024 ** 3)
+  } });
+  request.on('error', () => {});
+  t.after(() => request.destroy());
+  request.write('--noox\r\nContent-Disposition: form-data; name="video"; filename="large.mp4"\r\n\r\n');
+  request.write(Buffer.alloc(64 * 1024));
+  const temporaryFiles = () => fs.readdirSync(c.data).filter(name => /^[a-f0-9]{32}$/.test(name));
+  for (let n = 0; n < 100 && temporaryFiles().length === 0; n++) await pause(10);
+  assert.equal(temporaryFiles().length, 1);
+  assert.equal((await c.status()).uploading, true);
+  request.destroy();
+  for (let n = 0; n < 100 && temporaryFiles().length > 0; n++) await pause(10);
+  assert.equal(temporaryFiles().length, 0);
+  assert.equal((await c.upload()).status, 200);
+});
+
+test('video upload reports insufficient storage and can be retried without changing the library', async t => {
+  const c = await fixture(t);
+  const budget = path.join(c.root, 'disk-budget');
+  fs.writeFileSync(budget, String(512 * 1024 ** 2));
+  const response = await c.upload();
+  assert.equal(response.status, 507);
+  assert.match((await response.json()).error, /Espaço insuficiente/);
+  assert.equal((await c.videos()).videos.length, 2);
+  assert.equal((await c.status()).uploading, false);
+  fs.unlinkSync(budget);
+  assert.equal((await c.upload()).status, 200);
+});
+
+test('a video upload stops and removes its partial file if available storage drops during streaming', async t => {
+  const c = await fixture(t);
+  const budget = path.join(c.root, 'disk-budget');
+  fs.writeFileSync(budget, String(1024 ** 3));
+  const request = http.request(c.base + '/api/upload', { method: 'POST', headers: {
+    Authorization: c.auth, 'Content-Type': 'multipart/form-data; boundary=noox'
+  } });
+  t.after(() => request.destroy());
+  const response = once(request, 'response');
+  response.catch(() => {});
+  request.write('--noox\r\nContent-Disposition: form-data; name="video"; filename="large.mp4"\r\n\r\n');
+  request.write(Buffer.alloc(64 * 1024));
+  const temporaryFiles = () => fs.readdirSync(c.data).filter(name => /^[a-f0-9]{32}$/.test(name));
+  for (let n = 0; n < 100 && temporaryFiles().length === 0; n++) await pause(10);
+  assert.equal(temporaryFiles().length, 1);
+  fs.writeFileSync(budget, String(512 * 1024 ** 2));
+  request.write(Buffer.alloc(9 * 1024 ** 2));
+  request.end('\r\n--noox--\r\n');
+  const [result] = await response;
+  result.resume();
+  assert.equal(result.statusCode, 507);
+  assert.equal(temporaryFiles().length, 0);
+  assert.equal((await c.videos()).videos.length, 2);
+  fs.unlinkSync(budget);
+  assert.equal((await c.upload()).status, 200);
+});
+
 test('duplicate deletes are serialized and successful deletion removes only the requested video', async t => {
   const c = await fixture(t); fs.writeFileSync(path.join(c.root, 'delay-videos.json'), '');
   const deleting = c.call('/api/videos/' + id, undefined, 'DELETE');

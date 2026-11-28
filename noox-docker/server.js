@@ -5,6 +5,8 @@ const fs = require('fs');
 const fsp = require('fs/promises');
 const path = require('path');
 const crypto = require('crypto');
+const http = require('http');
+const { Transform } = require('stream');
 const { spawn } = require('child_process');
 const { createFeed } = require('./live-overlay');
 
@@ -130,6 +132,16 @@ function selectedSource() {
 }
 const app = express();
 app.disable('x-powered-by');
+const BODY_TIMEOUT = 5 * 60 * 1000;
+const bodyDeadlines = new WeakMap();
+app.use((req, res, next) => {
+  if (!req.complete) {
+    const timer = setTimeout(() => req.destroy(), BODY_TIMEOUT).unref();
+    bodyDeadlines.set(req, timer);
+    req.once('close', () => clearTimeout(timer));
+  }
+  next();
+});
 // Browser sessions complement the existing Basic API authentication used by the TEST executor.
 const SESSION_COOKIE = '__Host-noox_session';
 const SESSION_MS = 8 * 60 * 60 * 1000;
@@ -325,7 +337,38 @@ app.post('/api/preview-access', async (req, res, next) => {
   finally { previewAccessUpdating = false; release(); }
 });
 app.use(express.static(path.join(root, 'public')));
-const upload = multer({ dest: data, limits: { fileSize: 8 * 1024 * 1024 * 1024, files: 1, fields: 0, parts: 2 } });
+const VIDEO_DISK_RESERVE = 512 * 1024 ** 2;
+const VIDEO_DISK_CHECK_BYTES = 8 * 1024 ** 2;
+const videoStorageError = () => Object.assign(new Error('Espaço insuficiente no TEST para salvar o vídeo.'), { status: 507 });
+async function videoDiskSpace() {
+  const disk = await fsp.statfs(data);
+  return disk.bavail * disk.bsize - VIDEO_DISK_RESERVE;
+}
+const upload = multer({
+  dest: data,
+  limits: { files: 1, fields: 0, parts: 2 },
+  streamHandler(req, parser) {
+    // Only authenticated video uploads can keep sending beyond the regular body deadline.
+    clearTimeout(bodyDeadlines.get(req));
+    let remaining = 0;
+    const check = new Transform({
+      transform(chunk, encoding, callback) {
+        if (chunk.length <= remaining) {
+          remaining -= chunk.length;
+          return callback(null, chunk);
+        }
+        videoDiskSpace().then(space => {
+          if (space < chunk.length) return callback(videoStorageError());
+          remaining = Math.min(space, VIDEO_DISK_CHECK_BYTES) - chunk.length;
+          callback(null, chunk);
+        }, callback);
+      }
+    });
+    check.on('error', error => parser.destroy(error));
+    parser.once('close', () => { req.unpipe(check); check.destroy(); });
+    req.pipe(check).pipe(parser);
+  }
+});
 
 function probe(file) {
   return new Promise(resolve => {
@@ -680,9 +723,21 @@ async function deleteVideos(req, res, next) {
 }
 app.delete('/api/videos', deleteVideos);
 app.delete('/api/videos/:id', deleteVideos);
-app.post('/api/upload', (req, res) => {
+app.post('/api/upload', async (req, res, next) => {
   if (uploading || libraryUpdating || overlays.busy) return res.status(409).json({ error: 'Aguarde o upload ou a atualização da biblioteca em andamento.' });
   uploading = true;
+  try {
+    const space = await videoDiskSpace();
+    if (space <= 0 || Number(req.get('content-length')) > space) throw videoStorageError();
+  } catch (error) {
+    uploading = false;
+    if (error.status === 507) return res.status(507).json({ error: error.message });
+    return next(error);
+  }
+  if (req.destroyed) {
+    uploading = false;
+    return;
+  }
   upload.single('video')(req, res, async err => {
     try {
       if (err) throw err;
@@ -718,7 +773,8 @@ app.post('/api/upload', (req, res) => {
       res.json({ ok: true, id, name, selected: selectedId() === id, ...(warning ? { warning } : {}) });
     } catch (e) {
       if (req.file?.path) await fsp.rm(req.file.path, { force: true }).catch(() => {});
-      res.status(400).json({ error: e.message });
+      const problem = ['ENOSPC', 'EDQUOT'].includes(e.code) ? videoStorageError() : e;
+      if (!res.destroyed) res.status(problem.status || 400).json({ error: problem.message });
     } finally { uploading = false; }
   });
 });
@@ -805,7 +861,11 @@ app.post('/api/overlay/prepare', (req, res, next) => {
   } catch (e) { release(); if (e.status) res.status(e.status).json({ error: e.message }); else next(e); }
 });
 app.use((err, req, res, next) => { log('HTTP: falha ao processar a requisição.'); res.status(err.type === 'entity.too.large' ? 413 : err.type === 'entity.parse.failed' ? 400 : 500).json({ error: 'Não foi possível processar a requisição.' }); });
-const server = app.listen(port, process.env.NOOX_BIND || '127.0.0.1', () => {
+// Node's total request timeout also counts bytes arriving continuously. Use the
+// regular body deadline above and a socket inactivity timeout for long uploads.
+const server = http.createServer({ headersTimeout: 60 * 1000, requestTimeout: 0 }, app);
+server.setTimeout(BODY_TIMEOUT);
+server.listen(port, process.env.NOOX_BIND || '127.0.0.1', () => {
   log(`Noox escutando somente em 127.0.0.1:${port}.`);
   for (const id of Object.keys(platforms)) if (desired(id)) startStream(id).catch(e => { streams[id].lastError = e.message; log(`[${platforms[id].name}] ${e.message}`); scheduleRestart(id); });
 });
