@@ -863,7 +863,7 @@ app.post('/api/overlay/prepare', (req, res, next) => {
 app.use((err, req, res, next) => { log('HTTP: falha ao processar a requisição.'); res.status(err.type === 'entity.too.large' ? 413 : err.type === 'entity.parse.failed' ? 400 : 500).json({ error: 'Não foi possível processar a requisição.' }); });
 // Node's total request timeout also counts bytes arriving continuously. Use the
 // regular body deadline above and a socket inactivity timeout for long uploads.
-const server = http.createServer({ requestTimeout: 0 }, app);
+const server = http.createServer({ headersTimeout: 60 * 1000, requestTimeout: 0 }, app);
 server.setTimeout(BODY_TIMEOUT);
 server.listen(port, process.env.NOOX_BIND || '127.0.0.1', () => {
   log(`Noox escutando somente em 127.0.0.1:${port}.`);
