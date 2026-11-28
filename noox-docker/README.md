@@ -24,4 +24,4 @@
 Pode criar projeto `noox` e colar o conteúdo de compose.yaml no editor YAML SOMENTE depois de transferir os arquivos para /opt/noox e configurar /opt/noox/.env. A interface precisa suportar build a partir do caminho local; se não suportar, execute `docker compose` no Web Console.
 
 ## Limitações
-Apenas MP4 previamente codificado em H.264 e AAC a 1080p30, sem transcodificação de vídeo. Sem overlay PNG e anúncios na v1. Se o arquivo for superior a 8 GiB, o upload é rejeitado. Renovação da sessão Twitch causa breve interrupção.
+Apenas MP4 previamente codificado em H.264 e AAC a 1080p30, sem transcodificação de vídeo. Sem overlay PNG e anúncios na v1. O aplicativo aceita uploads de MP4 conforme o espaço disponível no volume de dados, com uma reserva de 512 MiB. Renovação da sessão Twitch causa breve interrupção.
