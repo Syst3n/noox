@@ -1,0 +1,10 @@
+*
+!Dockerfile
+!package.json
+!package-lock.json
+!server.js
+!deploy-guard.js
+!overlay.js
+!live-overlay.js
+!public/
+!public/**
